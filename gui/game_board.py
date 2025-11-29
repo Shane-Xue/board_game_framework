@@ -64,7 +64,7 @@ class GameBoard(QWidget):
         self.last_move: Optional[Move] = None
         self.move_animations: Dict = {}
 
-        # Colors
+        # Enhanced colors for better visual experience
         self.colors = {
             'background': QColor(245, 222, 179),  # Wheat
             'grid': QColor(139, 69, 19),  # Saddle brown
@@ -79,7 +79,16 @@ class GameBoard(QWidget):
             'blocked': QColor(64, 64, 64),  # Dark gray
             'coordinate': QColor(128, 128, 128),
             'background_gradient_top': QColor(255, 248, 220),
-            'background_gradient_bottom': QColor(222, 184, 135)
+            'background_gradient_bottom': QColor(222, 184, 135),
+            # Enhanced arrow colors
+            'arrow_p1': QColor(255, 255, 255),  # White background
+            'arrow_p1_border': QColor(220, 20, 20),  # Red border
+            'arrow_p1_x': QColor(150, 0, 0),  # Dark red X
+            'arrow_p2': QColor(0, 0, 0),  # Black background
+            'arrow_p2_border': QColor(20, 20, 220),  # Blue border
+            'arrow_p2_x': QColor(0, 0, 150),  # Dark blue X
+            'arrow_default': QColor(64, 64, 64),  # Gray background
+            'arrow_default_x': QColor(100, 100, 100),  # Gray X
         }
 
         # Setup
@@ -255,9 +264,29 @@ class GameBoard(QWidget):
             self.draw_amazon_pieces(painter, board_rep)
         elif "Gomoku" in game_name:
             self.draw_gomoku_pieces(painter, board_rep)
+        elif "Chinese" in game_name:
+            self.draw_chinese_chess_pieces(painter, board_rep)
+        elif "Chushogi" in game_name:
+            self.draw_chushogi_pieces(painter, board_rep)
         else:
             # Generic drawing for other games
             self.draw_generic_pieces(painter, board_rep)
+
+    def get_arrow_owner(self, row: int, col: int) -> Optional[Player]:
+        """Determine which player shot an arrow at this position."""
+        if not hasattr(self.game, 'get_move_history') or not self.game.get_move_history():
+            return None
+
+        from games.amazon_game import AmazonMove
+        move_history = self.game.get_move_history()
+
+        # Check moves in reverse order (most recent first)
+        for move in reversed(move_history):
+            if isinstance(move, AmazonMove) and move.arrow_shot:
+                if move.arrow_shot.row == row and move.arrow_shot.col == col:
+                    return move.player
+
+        return None
 
     def draw_amazon_pieces(self, painter: QPainter, board_rep):
         """Draw Amazon's Game pieces."""
@@ -274,13 +303,50 @@ class GameBoard(QWidget):
                 center = self.position_to_point(Position(row, col))
 
                 if piece_type == AmazonGame.ARROW:
-                    # Draw arrow as blocked square
-                    painter.setBrush(QBrush(self.colors['blocked']))
-                    painter.setPen(QPen(self.colors['grid'], 1))
+                    # Draw arrow with player-specific color
+                    # Find which player shot this arrow by checking move history
+                    arrow_player = self.get_arrow_owner(row, col)
+
+                    if arrow_player == Player.PLAYER1:
+                        # Player 1 arrow - white with red X
+                        arrow_color = self.colors['player1']
+                        border_color = QColor(200, 0, 0)  # Red border
+                        x_color = QColor(150, 0, 0)  # Dark red X
+                    elif arrow_player == Player.PLAYER2:
+                        # Player 2 arrow - black with blue X
+                        arrow_color = self.colors['player2']
+                        border_color = QColor(0, 0, 200)  # Blue border
+                        x_color = QColor(0, 0, 150)  # Dark blue X
+                    else:
+                        # Default arrow (fallback)
+                        arrow_color = self.colors['blocked']
+                        border_color = self.colors['grid']
+                        x_color = QColor(100, 100, 100)  # Gray X
+
+                    # Draw arrow square
                     rect_size = int(self.cell_size * 0.7)
                     rect_x = center.x() - rect_size // 2
                     rect_y = center.y() - rect_size // 2
+
+                    painter.setBrush(QBrush(arrow_color))
+                    painter.setPen(QPen(border_color, 2))
                     painter.drawRect(rect_x, rect_y, rect_size, rect_size)
+
+                    # Draw X pattern to indicate arrow
+                    painter.setPen(QPen(x_color, 3))
+                    x_margin = rect_size // 4
+                    painter.drawLine(rect_x + x_margin, rect_y + x_margin,
+                                   rect_x + rect_size - x_margin, rect_y + rect_size - x_margin)
+                    painter.drawLine(rect_x + rect_size - x_margin, rect_y + x_margin,
+                                   rect_x + x_margin, rect_y + rect_size - x_margin)
+
+                    # Add small arrow symbol in center
+                    arrow_symbol_size = rect_size // 6
+                    painter.setPen(QPen(x_color, 2))
+                    painter.drawLine(center.x() - arrow_symbol_size, center.y() - arrow_symbol_size,
+                                   center.x() + arrow_symbol_size, center.y() + arrow_symbol_size)
+                    painter.drawLine(center.x() - arrow_symbol_size, center.y() + arrow_symbol_size,
+                                   center.x() + arrow_symbol_size, center.y() - arrow_symbol_size)
 
                 elif piece_type == AmazonGame.AMAZON1:
                     # Draw player 1 amazon (white queen-like piece)
@@ -397,7 +463,7 @@ class GameBoard(QWidget):
             painter.drawEllipse(center2, self.cell_size // 5, self.cell_size // 5)
 
             # Arrow target
-            center3 = self.position_to_point(amazon_move.arrow_target)
+            center3 = self.position_to_point(amazon_move.arrow_shot)
             painter.drawEllipse(center3, self.cell_size // 6, self.cell_size // 6)
 
         elif "Gomoku" in game_name and self.last_move:
@@ -483,4 +549,131 @@ class GameBoard(QWidget):
         self.selected_position = None
         self.valid_moves = []
         self.hovered_position = None
+        self.update()
+
+    # DEBUG INTERFACES - 后门接口
+    def get_debug_info(self) -> Dict[str, Any]:
+        """获取调试信息 - Get debug information for backdoor access"""
+        game = self.game
+        return {
+            'game_name': game.__class__.__name__,
+            'board_size': game.board_size,
+            'current_player': game.current_player.value if game.current_player else None,
+            'game_state': game.game_state.value if game.game_state else None,
+            'move_count': len(game.move_history),
+            'selected_position': (int(self.selected_position.row), int(self.selected_position.col)) if self.selected_position else None,
+            'valid_moves_count': len(self.valid_moves),
+            'hovered_position': (int(self.hovered_position.row), int(self.hovered_position.col)) if self.hovered_position else None,
+            'cell_size': self.cell_size,
+            'board_margin': self.board_margin
+        }
+
+    def get_board_raw(self) -> Any:
+        """获取原始棋盘数据 - Get raw board data for analysis"""
+        return self.game.get_board_representation()
+
+    def get_move_history(self) -> List[Dict[str, Any]]:
+        """获取移动历史 - Get move history for analysis"""
+        history = []
+        for i, move in enumerate(self.game.move_history):
+            if hasattr(move, 'amazon_from'):  # AmazonMove
+                history.append({
+                    'move_number': i,
+                    'player': move.player.value if move.player else None,
+                    'type': 'AmazonMove',
+                    'from': (int(move.amazon_from.row), int(move.amazon_from.col)) if move.amazon_from else None,
+                    'to': (int(move.amazon_to.row), int(move.amazon_to.col)) if move.amazon_to else None,
+                    'arrow_shot': (int(move.arrow_shot.row), int(move.arrow_shot.col)) if move.arrow_shot else None
+                })
+            elif hasattr(move, 'position'):  # Single position move
+                history.append({
+                    'move_number': i,
+                    'player': move.player.value if move.player else None,
+                    'type': 'PositionMove',
+                    'position': (int(move.position.row), int(move.position.col)) if move.position else None
+                })
+            else:  # Generic move
+                history.append({
+                    'move_number': i,
+                    'player': move.player.value if move.player else None,
+                    'type': 'GenericMove',
+                    'data': str(move)
+                })
+        return history
+
+    def get_valid_moves_debug(self) -> List[Dict[str, Any]]:
+        """获取当前玩家的所有有效移动 - Get all valid moves for current player"""
+        moves = self.game.get_valid_moves()
+        debug_moves = []
+        for move in moves:
+            if hasattr(move, 'amazon_from'):  # AmazonMove
+                debug_moves.append({
+                    'player': move.player.value if move.player else None,
+                    'from': (int(move.amazon_from.row), int(move.amazon_from.col)) if move.amazon_from else None,
+                    'to': (int(move.amazon_to.row), int(move.amazon_to.col)) if move.amazon_to else None,
+                    'arrow_shot': (int(move.arrow_shot.row), int(move.arrow_shot.col)) if move.arrow_shot else None
+                })
+            elif hasattr(move, 'position'):  # Single position move
+                debug_moves.append({
+                    'player': move.player.value if move.player else None,
+                    'position': (int(move.position.row), int(move.position.col)) if move.position else None
+                })
+        return debug_moves
+
+    def make_debug_move(self, move_data: Dict[str, Any]) -> bool:
+        """执行调试移动 - Make a debug move from backdoor"""
+        try:
+            from core.game_base import Player
+            player = Player(move_data.get('player', self.game.current_player.value))
+
+            if move_data.get('type') == 'AmazonMove':
+                from core.game_base import Position
+                from games.amazon_game import AmazonMove
+                amazon_move = AmazonMove(
+                    player,
+                    Position(*move_data['from']),
+                    Position(*move_data['to']),
+                    Position(*move_data['arrow_shot']) if move_data.get('arrow_shot') else None
+                )
+                return self.game.make_move(amazon_move)
+            elif move_data.get('type') == 'PositionMove':
+                from core.game_base import Position, Move
+                pos_move = Move(player, Position(*move_data['position']))
+                return self.game.make_move(pos_move)
+        except Exception as e:
+            print(f"Debug move failed: {e}")
+        return False
+
+    def export_game_state(self) -> str:
+        """导出游戏状态 - Export game state for external analysis"""
+        import json
+        debug_info = self.get_debug_info()
+        debug_info['board_raw'] = self.get_board_raw().tolist() if hasattr(self.get_board_raw(), 'tolist') else str(self.get_board_raw())
+        debug_info['move_history'] = self.get_move_history()
+        debug_info['valid_moves'] = self.get_valid_moves_debug()
+        return json.dumps(debug_info, indent=2, ensure_ascii=False)
+
+    def set_debug_mode(self, enabled: bool):
+        """设置调试模式 - Enable/disable debug mode with visual indicators"""
+        self.debug_mode = enabled
+        if enabled:
+            # Add visual debug indicators
+            self.set_colors({
+                **self.colors,
+                'debug_border': QColor(255, 0, 255, 128),  # Magenta border
+                'debug_text': QColor(255, 0, 255)  # Magenta text
+            })
+        else:
+            # Reset to normal colors
+            self.set_colors({
+                'background': QColor(240, 217, 181),
+                'grid': QColor(0, 0, 0),
+                'text': QColor(0, 0, 0),
+                'highlight': QColor(255, 255, 0, 128),
+                'valid_move': QColor(0, 255, 0, 64),
+                'hover': QColor(0, 0, 255, 128),
+                'last_move': QColor(255, 165, 0, 128),
+                'player1': QColor(255, 255, 255),
+                'player2': QColor(0, 0, 0)
+            })
         self.update()

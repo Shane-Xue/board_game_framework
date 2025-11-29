@@ -158,6 +158,8 @@ class NeuralNetworkAI(AIInterface):
 
     def get_move(self, game: GameBase) -> Optional[Move]:
         """Get best move using neural network + MCTS."""
+        print(f"[{self.name}] get_move called, player: {self.player}")
+
         if game.is_game_over():
             return None
 

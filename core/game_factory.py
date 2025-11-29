@@ -47,3 +47,34 @@ class GameFactory:
     def get_all_games_info(cls) -> Dict[str, Dict]:
         """Get information about all registered games."""
         return {name: cls.get_game_info(name) for name in cls._games}
+
+# Auto-register available games when module is imported
+def _auto_register_games():
+    """Auto-register all available games."""
+    try:
+        from games.amazon_game import AmazonGame
+        GameFactory.register_game('amazon', AmazonGame)
+    except ImportError:
+        pass
+
+    try:
+        from games.gomoku_game import GomokuGame
+        GameFactory.register_game('gomoku', GomokuGame)
+    except ImportError:
+        pass
+
+    try:
+        from games.shogi_game import ShogiGame
+        GameFactory.register_game('shogi', ShogiGame)
+    except ImportError:
+        pass
+
+    try:
+        from games.chushogi_game import ChuShogiGame
+        GameFactory.register_game('chushogi', ChuShogiGame)
+    except ImportError:
+        pass
+
+
+# Auto-register games on module import
+_auto_register_games()

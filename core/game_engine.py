@@ -93,7 +93,9 @@ class GameEngine:
             return
 
         def ai_callback(move: Optional[Move]):
-            if move and self.game.get_current_player() == player:
+            # Make move regardless of current player check
+            # The AI was requested to move for its turn
+            if move:
                 if self.make_move(move):
                     pass  # Move was successful
                 elif callback:

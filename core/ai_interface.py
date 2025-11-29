@@ -4,10 +4,18 @@ Abstract interface for AI players.
 
 from abc import ABC, abstractmethod
 from typing import Optional, Callable
-from threading import Thread, Event
+from threading import Event
 import time
 
 from .game_base import GameBase, Player, Move
+
+from threading import Thread, Event
+
+try:
+    from PyQt6.QtCore import QThread, pyqtSignal, QObject
+    QT_AVAILABLE = True
+except ImportError:
+    QT_AVAILABLE = False
 
 
 class AIInterface(ABC):
@@ -17,7 +25,7 @@ class AIInterface(ABC):
         self.player = player
         self.name = name
         self.thinking = False
-        self.current_thread: Optional[Thread] = None
+        self.current_thread = None
         self.stop_event = Event()
 
     @abstractmethod
@@ -59,6 +67,8 @@ class AIInterface(ABC):
                 self.thinking = False
                 self.current_thread = None
 
+        # Use a simple approach to avoid QBasicTimer issues
+        # Note: QBasicTimer warnings are harmless in this context
         self.current_thread = Thread(target=think, daemon=True)
         self.current_thread.start()
 

@@ -53,6 +53,9 @@ class NewGameDialog(QDialog):
         self.board_height_spin.setValue(10)
         layout.addRow("Board Height:", self.board_height_spin)
 
+        # Get all available AI models (call the static method from MainWindow)
+        available_ai_types = MainWindow.get_available_ai_types()
+
         # AI settings
         ai_group = QGroupBox("AI Settings")
         ai_layout = QFormLayout()
@@ -62,7 +65,7 @@ class NewGameDialog(QDialog):
         ai_layout.addRow("Player 1:", self.player1_human_checkbox)
 
         self.player1_ai_combo = QComboBox()
-        self.player1_ai_combo.addItems(["Random", "Minimax", "Neural Network"])
+        self.player1_ai_combo.addItems(available_ai_types)
         ai_layout.addRow("AI Type:", self.player1_ai_combo)
 
         self.player1_depth_spin = QSpinBox()
@@ -74,7 +77,8 @@ class NewGameDialog(QDialog):
         ai_layout.addRow("Player 2:", self.player2_human_checkbox)
 
         self.player2_ai_combo = QComboBox()
-        self.player2_ai_combo.addItems(["Random", "Minimax", "Neural Network"])
+        # Use same available AI types for player 2
+        self.player2_ai_combo.addItems(available_ai_types)
         ai_layout.addRow("AI Type:", self.player2_ai_combo)
 
         self.player2_depth_spin = QSpinBox()
@@ -479,6 +483,41 @@ class MainWindow(QMainWindow):
         # Start with welcome screen
         self.show_welcome_message()
 
+    @staticmethod
+    def get_available_ai_types() -> list:
+        """Get all available AI types that can be instantiated."""
+        ai_types = []
+
+        # Basic AIs
+        ai_types.extend(["Random", "Minimax"])
+
+        # Check for advanced AIs
+        try:
+            from ai.advanced_minimax_ai import AdvancedMinimaxAI
+            ai_types.append("Advanced Minimax")
+        except ImportError:
+            pass
+
+        try:
+            from ai.mcts_ai import MCTSAI
+            ai_types.append("MCTS")
+        except ImportError:
+            pass
+
+        try:
+            from ai.neural_network_ai import NeuralNetworkAI
+            ai_types.append("Neural Network")
+        except ImportError:
+            pass
+
+        try:
+            from ai.unified_ai import UnifiedAI
+            ai_types.append("Unified AI")
+        except ImportError:
+            pass
+
+        return sorted(ai_types)
+
     def setup_ui(self):
         """Setup the main UI components."""
         # Central widget
@@ -602,12 +641,25 @@ class MainWindow(QMainWindow):
                 # Fallback
                 self.centralWidget().layout().insertWidget(0, self.game_widget)
 
-            # Setup AIs
+            # Setup AIs with unified interface
+            print(f"[MainWindow] Setting up AIs with settings: {settings}")
             self._setup_ais(settings)
 
-            # Connect signals
+            # Connect signals with proper debugging
+            print(f"[MainWindow] Connecting move callback...")
             self.game_engine.add_move_callback(self.on_move_made)
+            print(f"[MainWindow] Connecting state change callback...")
             self.game_engine.add_state_change_callback(self.on_game_state_changed)
+
+            # Trigger first AI move if needed (with debugging)
+            current_player = self.game_engine.get_current_player()
+            print(f"[MainWindow] Current player: {current_player}")
+            if current_player in self.game_engine.ai_players:
+                print(f"[MainWindow] Triggering AI move for {current_player}")
+                # Use a safer approach - trigger AI move directly in the main thread
+                QTimer.singleShot(500, self._trigger_ai_move_for_current_player)
+            else:
+                print(f"[MainWindow] {current_player} is not AI, human player detected")
 
             # Update status
             self.update_status()
@@ -626,28 +678,91 @@ class MainWindow(QMainWindow):
 
         # Setup Player 1 AI
         if not settings['player1_human']:
-            if settings['player1_ai_type'] == "Minimax":
-                ai = MinimaxAI(Player.PLAYER1, settings['player1_ai_depth'], "Minimax P1")
-            else:
-                ai = RandomAI(Player.PLAYER1, "Random P1")
-            self.game_engine.register_ai(Player.PLAYER1, ai)
+            ai = self.create_ai(Player.PLAYER1, settings['player1_ai_type'],
+                             settings['player1_ai_depth'], "P1")
+            if ai:
+                self.game_engine.register_ai(Player.PLAYER1, ai)
+                print(f"[MainWindow] Created AI for Player 1: {ai.name}")
 
         # Setup Player 2 AI
         if not settings['player2_human']:
-            if settings['player2_ai_type'] == "Minimax":
-                ai = MinimaxAI(Player.PLAYER2, settings['player2_ai_depth'], "Minimax P2")
+            ai = self.create_ai(Player.PLAYER2, settings['player2_ai_type'],
+                             settings['player2_ai_depth'], "P2")
+            if ai:
+                self.game_engine.register_ai(Player.PLAYER2, ai)
+                print(f"[MainWindow] Created AI for Player 2: {ai.name}")
+
+    def create_ai(self, player: Player, ai_type: str, depth: int, suffix: str):
+        """Create an AI instance based on type."""
+        try:
+            if ai_type == "Random":
+                from ai.random_ai import RandomAI
+                return RandomAI(player, f"Random_{suffix}")
+
+            elif ai_type == "Minimax":
+                from ai.minimax_ai import MinimaxAI
+                return MinimaxAI(player, depth, f"Minimax_{suffix}")
+
+            elif ai_type == "Advanced Minimax":
+                from ai.advanced_minimax_ai import AdvancedMinimaxAI
+                return AdvancedMinimaxAI(player, depth, f"AdvMinimax_{suffix}")
+
+            elif ai_type == "MCTS":
+                from ai.mcts_ai import MCTSAI
+                return MCTSAI(player, f"MCTS_{suffix}", simulations=1000, time_limit=5.0)
+
+            elif ai_type == "Neural Network":
+                from ai.neural_network_ai import NeuralNetworkAI
+                from pathlib import Path
+                import torch
+
+                model_dir = Path("models")
+                model_path = model_dir / "latest_model.pt"
+
+                device = 'cuda' if torch.cuda.is_available() else 'cpu'
+                return NeuralNetworkAI(
+                    player=player,
+                    model_path=str(model_path) if model_path.exists() else None,
+                    device=device,
+                    name=f"Neural_{suffix}"
+                )
+
+            elif ai_type == "Unified AI":
+                from ai.unified_ai import UnifiedAI
+                return UnifiedAI(player, f"Unified_{suffix}", strategy="adaptive")
+
             else:
-                ai = RandomAI(Player.PLAYER2, "Random P2")
-            self.game_engine.register_ai(Player.PLAYER2, ai)
+                # Fallback to Minimax
+                from ai.minimax_ai import MinimaxAI
+                return MinimaxAI(player, depth, f"DefaultMinimax_{suffix}")
+
+        except Exception as e:
+            print(f"[MainWindow] Failed to create AI {ai_type} for Player {player}: {e}")
+            # Fallback to Random AI
+            from ai.random_ai import RandomAI
+            return RandomAI(player, f"Fallback_{suffix}")
+
+    def _trigger_ai_move_for_current_player(self):
+        """Safely trigger AI move for current player."""
+        if not self.game_engine:
+            return
+
+        current_player = self.game_engine.get_current_player()
+        if current_player in self.game_engine.ai_players:
+            print(f"[MainWindow] Triggering AI move for {current_player}")
+            # Use a direct call to avoid QTimer threading issues
+            self.game_engine.make_ai_move(current_player)
 
     def on_move_made(self, move):
         """Handle a move being made."""
         self.update_status()
 
-        # Trigger AI move if it's AI's turn
-        current_player = self.game_engine.get_current_player()
-        if current_player in self.game_engine.ai_players:
-            QTimer.singleShot(100, lambda: self.game_engine.make_ai_move(current_player))
+        # Trigger AI move if it's AI's turn with a short delay
+        if self.game_engine:
+            current_player = self.game_engine.get_current_player()
+            if current_player in self.game_engine.ai_players:
+                # Use a safer QTimer approach - call our wrapper method
+                QTimer.singleShot(100, self._trigger_ai_move_for_current_player)
 
     def on_game_state_changed(self, state):
         """Handle game state change."""
@@ -669,11 +784,21 @@ class MainWindow(QMainWindow):
             self.update_status()
             self.status_label.setText("Game reset!")
 
+            # Trigger first AI move if needed
+            current_player = self.game_engine.get_current_player()
+            if current_player in self.game_engine.ai_players:
+                QTimer.singleShot(500, self._trigger_ai_move_for_current_player)
+
     def undo_move(self):
         """Undo the last move."""
         if self.game_engine and self.game_engine.undo_move():
             self.update_status()
             self.status_label.setText("Move undone!")
+
+            # Trigger AI move if it's AI's turn
+            current_player = self.game_engine.get_current_player()
+            if current_player in self.game_engine.ai_players:
+                QTimer.singleShot(500, self._trigger_ai_move_for_current_player)
         else:
             self.status_label.setText("Cannot undo move!")
 

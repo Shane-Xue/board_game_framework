@@ -40,8 +40,8 @@ class ControlPanel(QWidget):
         self.ai_settings_tab = self.create_ai_settings_tab()
         self.tab_widget.addTab(self.ai_settings_tab, "AI")
 
-        # Audio settings tab
-        self.audio_settings_tab = self.create_audio_settings_tab()
+        # Enhanced audio settings tab
+        self.audio_settings_tab = self.create_enhanced_audio_tab()
         self.tab_widget.addTab(self.audio_settings_tab, "Audio")
 
         # Statistics tab
@@ -196,8 +196,27 @@ class ControlPanel(QWidget):
         layout.addStretch()
         return widget
 
+    def create_enhanced_audio_tab(self) -> QWidget:
+        """Create the enhanced audio settings tab with full music control."""
+        from .music_control_panel import MusicControlPanel
+        from audio.enhanced_music_manager import EnhancedMusicManager
+
+        # Create enhanced music manager and control panel
+        self.music_manager = EnhancedMusicManager()
+        self.music_control_panel = MusicControlPanel(self.music_manager)
+
+        # Connect music control signals
+        self.music_control_panel.music_settings_changed.connect(self.on_music_settings_changed)
+
+        # Store references for backward compatibility
+        self.music_enabled = None  # Not used in enhanced mode
+        self.music_volume_slider = self.music_control_panel.player_widget.volume_slider
+        self.music_type = self.music_control_panel.playlist_widget.genre_combo
+
+        return self.music_control_panel
+
     def create_audio_settings_tab(self) -> QWidget:
-        """Create the audio settings tab."""
+        """Create the basic audio settings tab (fallback)."""
         widget = QWidget()
         layout = QVBoxLayout(widget)
 
@@ -238,6 +257,16 @@ class ControlPanel(QWidget):
 
         layout.addStretch()
         return widget
+
+    def on_music_settings_changed(self, settings: dict):
+        """Handle music settings changes from enhanced control panel."""
+        # Emit music toggle signal if enabled state changed
+        if 'enabled' in settings:
+            self.music_toggled.emit(settings['enabled'])
+
+        # You could add more sophisticated handling here
+        # For now, just log the settings change
+        print(f"Music settings changed: {settings}")
 
     def create_statistics_tab(self) -> QWidget:
         """Create the statistics tab."""

@@ -6,21 +6,65 @@ Amazon's Game is a two-player strategy game where players move "queens" and shoo
 from typing import List, Tuple, Optional, Set, Any
 from copy import deepcopy
 import numpy as np
+import sys
+import locale
 
 from core.game_base import GameBase, Player, Move, Position, GameState
+
+# ANSI color codes for colored console output
+class Colors:
+    RESET = '\033[0m'
+    BOLD = '\033[1m'
+
+    # Basic colors
+    BLACK = '\033[30m'
+    RED = '\033[31m'
+    GREEN = '\033[32m'
+    YELLOW = '\033[33m'
+    BLUE = '\033[34m'
+    MAGENTA = '\033[35m'
+    CYAN = '\033[36m'
+    WHITE = '\033[37m'
+
+    # Background colors
+    BG_BLACK = '\033[40m'
+    BG_RED = '\033[41m'
+    BG_GREEN = '\033[42m'
+    BG_YELLOW = '\033[43m'
+    BG_BLUE = '\033[44m'
+    BG_MAGENTA = '\033[45m'
+    BG_CYAN = '\033[46m'
+    BG_WHITE = '\033[47m'
+
+    # Bright colors
+    BRIGHT_BLACK = '\033[90m'
+    BRIGHT_RED = '\033[91m'
+    BRIGHT_GREEN = '\033[92m'
+    BRIGHT_YELLOW = '\033[93m'
+    BRIGHT_BLUE = '\033[94m'
+    BRIGHT_MAGENTA = '\033[95m'
+    BRIGHT_CYAN = '\033[96m'
+    BRIGHT_WHITE = '\033[97m'
 
 
 class AmazonMove(Move):
     """Represents a move in Amazon's Game (move + arrow shoot)."""
 
-    def __init__(self, player: Player, amazon_from: Position, amazon_to: Position, arrow_target: Position):
-        super().__init__(player, (amazon_from, amazon_to, arrow_target))
+    def __init__(self, player: Player, amazon_from: Position, amazon_to: Position, arrow_shot: Optional[Position] = None):
+        if arrow_shot:
+            super().__init__(player, (amazon_from, amazon_to, arrow_shot))
+        else:
+            super().__init__(player, (amazon_from, amazon_to))
+
         self.amazon_from = amazon_from
         self.amazon_to = amazon_to
-        self.arrow_target = arrow_target
+        self.arrow_shot = arrow_shot
 
     def __repr__(self) -> str:
-        return f"AmazonMove({self.player}, {self.amazon_from}→{self.amazon_to}, arrow→{self.arrow_target})"
+        if self.arrow_shot:
+            return f"AmazonMove({self.player}, {self.amazon_from}→{self.amazon_to}, arrow→{self.arrow_shot})"
+        else:
+            return f"AmazonMove({self.player}, {self.amazon_from}→{self.amazon_to})"
 
 
 class AmazonGame(GameBase):
@@ -138,7 +182,8 @@ class AmazonGame(GameBase):
         self._board[move.amazon_to.row, move.amazon_to.col] = amazon_type
 
         # Place arrow
-        self._board[move.arrow_target.row, move.arrow_target.col] = self.ARROW
+        if move.arrow_shot:
+            self._board[move.arrow_shot.row, move.arrow_shot.col] = self.ARROW
 
         # Add to move history
         self.move_history.append(move)
@@ -160,7 +205,8 @@ class AmazonGame(GameBase):
         self._moves_cache.clear()
 
         # Remove arrow
-        self._board[move.arrow_target.row, move.arrow_target.col] = self.EMPTY
+        if move.arrow_shot:
+            self._board[move.arrow_shot.row, move.arrow_shot.col] = self.EMPTY
 
         # Move amazon back
         amazon_type = self.AMAZON1 if move.player == Player.PLAYER1 else self.AMAZON2
@@ -197,7 +243,7 @@ class AmazonGame(GameBase):
             return False
 
         # Check if arrow shot is valid
-        if move.arrow_target not in self._get_queen_moves(move.amazon_to, exclude_position=move.amazon_from):
+        if move.arrow_shot and move.arrow_shot not in self._get_queen_moves(move.amazon_to, exclude_position=move.amazon_from):
             return False
 
         return True
@@ -343,18 +389,253 @@ class AmazonGame(GameBase):
 
     def __str__(self) -> str:
         """String representation of the board."""
+        return self.get_board_string(colored=False)
+
+    def get_colored_board_string(self) -> str:
+        """Get a colored string representation of the board."""
+        return self.get_beautiful_board_string()
+
+    def get_beautiful_board_string(self) -> str:
+        """Get a beautifully formatted colored string representation of the board."""
+        # Unicode chess pieces for elegant display
         symbols = {
-            self.EMPTY: '.',
-            self.AMAZON1: 'W',  # White
-            self.AMAZON2: 'B',  # Black
-            self.ARROW: 'X'
+            self.EMPTY: f"{Colors.CYAN}·{Colors.RESET}",
+            self.AMAZON1: f"{Colors.BRIGHT_WHITE}{Colors.BOLD}♕{Colors.RESET}",  # White queen
+            self.AMAZON2: f"{Colors.BRIGHT_BLACK}{Colors.BOLD}♛{Colors.RESET}",  # Black queen
+            self.ARROW: f"{Colors.RED}{Colors.BOLD}✕{Colors.RESET}"  # Arrow
         }
 
-        board_str = ""
+        # Chess-style coordinates
+        coord_labels = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+
+        # Build beautiful bordered board
+        board_str = f"{Colors.BOLD}   ╔" + "═══" * (self.board_size[1] - 1) + "╗{Colors.RESET}\n"
+
         for row in range(self.board_size[0]):
+            # Add row separator (except before first row)
+            if row > 0:
+                board_str += f"{Colors.BOLD}   ╠" + "═══" * (self.board_size[1] - 1) + "╣{Colors.RESET}\n"
+
+            # Add row with content
+            board_str += f"{Colors.BOLD} ║{Colors.RESET}"
+
             for col in range(self.board_size[1]):
                 cell = self._board[row, col]
-                board_str += symbols[cell] + " "
+                symbol = symbols[cell]
+
+                # Checkerboard background
+                if (row + col) % 2 == 0:
+                    board_str += f"{Colors.BG_WHITE}{symbol}{Colors.RESET}"
+                else:
+                    board_str += f"{Colors.BG_BLACK}{symbol}{Colors.RESET}"
+
+                # Add column separator (except after last column)
+                if col < self.board_size[1] - 1:
+                    board_str += f"{Colors.BRIGHT_BLACK}│{Colors.RESET}"
+
+            board_str += f"{Colors.BOLD} ║{Colors.RESET}\n"
+
+        # Add bottom border
+        board_str += f"{Colors.BOLD}   ╚" + "═══" * (self.board_size[1] - 1) + "╝{Colors.RESET}\n"
+
+        # Add game state info
+        board_str += f"\n{Colors.BOLD}Game Status:{Colors.RESET} "
+        if self.game_state == GameState.ONGOING:
+            current_player_name = "White" if self.current_player == Player.PLAYER1 else "Black"
+            current_color = Colors.BRIGHT_WHITE if self.current_player == Player.PLAYER1 else Colors.BRIGHT_BLACK
+            board_str += f"{Colors.GREEN}In Progress{Colors.RESET} - {current_color}{current_player_name}{Colors.RESET}'s turn"
+        elif self.game_state == GameState.PLAYER1_WIN:
+            board_str += f"{Colors.BRIGHT_WHITE}White Wins!{Colors.RESET}"
+        elif self.game_state == GameState.PLAYER2_WIN:
+            board_str += f"{Colors.BRIGHT_BLACK}Black Wins!{Colors.RESET}"
+        else:
+            board_str += f"{Colors.YELLOW}Draw{Colors.RESET}"
+
+        # Add move count
+        board_str += f"\n{Colors.BOLD}Moves:{Colors.RESET} {len(self.move_history)}"
+
+        return board_str
+
+    def get_encoding_safe_board_string(self, colored: bool = False) -> str:
+        """Get a board string that's safe for the current console encoding."""
+        try:
+            # Test if we can use UTF-8 symbols
+            if colored:
+                test_symbols = "♕♛✕"
+                test_symbols.encode(sys.stdout.encoding)
+            else:
+                test_symbols = "WBX"
+                test_symbols.encode(sys.stdout.encoding)
+
+            # If encoding test passes, use normal method
+            return self.get_board_string(colored=colored)
+        except (UnicodeEncodeError, AttributeError):
+            # Fallback to ASCII-only version
+            return self.get_ascii_board_string(colored=colored)
+
+    def get_ascii_board_string(self, colored: bool = False) -> str:
+        """Get an ASCII-only string representation of the board."""
+        if colored:
+            symbols = {
+                self.EMPTY: f"{Colors.CYAN}.{Colors.RESET}",
+                self.AMAZON1: f"{Colors.BRIGHT_WHITE}{Colors.BOLD}W{Colors.RESET}",  # White queen
+                self.AMAZON2: f"{Colors.BRIGHT_BLACK}{Colors.BOLD}B{Colors.RESET}",  # Black queen
+                self.ARROW: f"{Colors.RED}{Colors.BOLD}X{Colors.RESET}"  # Arrow
+            }
+            # Header with coordinates
+            header = f"    {Colors.BOLD}"
+            for col in range(self.board_size[1]):
+                header += f"{col:2}"
+            header += f"{Colors.RESET}\n"
+
+            # Chess-style coordinates (A, B, C...)
+            coord_labels = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+            row_labels = [coord_labels[i] for i in range(self.board_size[0])]
+        else:
+            symbols = {
+                self.EMPTY: '.',
+                self.AMAZON1: 'W',  # White
+                self.AMAZON2: 'B',  # Black
+                self.ARROW: 'X'
+            }
+            # Header with coordinates
+            header = "   "
+            for col in range(self.board_size[1]):
+                header += f"{col:2}"
+            header += "\n"
+
+            # Numeric row labels
+            row_labels = [str(i) for i in range(self.board_size[0])]
+
+        board_str = header
+
+        for row in range(self.board_size[0]):
+            if colored:
+                # Row label with alternating background for readability
+                if row % 2 == 0:
+                    row_header = f"{Colors.BOLD}{row_labels[row]} {Colors.RESET} "
+                else:
+                    row_header = f"{Colors.BOLD}{Colors.BG_BLACK}{row_labels[row]} {Colors.RESET} "
+            else:
+                row_header = f"{row_labels[row]}: "
+
+            board_str += row_header
+
+            for col in range(self.board_size[1]):
+                cell = self._board[row, col]
+                symbol = symbols[cell]
+
+                if colored:
+                    # Add checkerboard pattern with colors
+                    if (row + col) % 2 == 0:
+                        board_str += f"{Colors.BG_WHITE}{symbol}{Colors.RESET} "
+                    else:
+                        board_str += f"{Colors.BG_BLACK}{symbol}{Colors.RESET} "
+                else:
+                    board_str += symbol + " "
+
             board_str += "\n"
+
+        # Add game state info if colored
+        if colored:
+            board_str += f"\n{Colors.BOLD}Game Status:{Colors.RESET} "
+            if self.game_state == GameState.ONGOING:
+                current_player_name = "White" if self.current_player == Player.PLAYER1 else "Black"
+                current_color = Colors.BRIGHT_WHITE if self.current_player == Player.PLAYER1 else Colors.BRIGHT_BLACK
+                board_str += f"{Colors.GREEN}In Progress{Colors.RESET} - {current_color}{current_player_name}{Colors.RESET}'s turn"
+            elif self.game_state == GameState.PLAYER1_WIN:
+                board_str += f"{Colors.BRIGHT_WHITE}White Wins!{Colors.RESET}"
+            elif self.game_state == GameState.PLAYER2_WIN:
+                board_str += f"{Colors.BRIGHT_BLACK}Black Wins!{Colors.RESET}"
+            else:
+                board_str += f"{Colors.YELLOW}Draw{Colors.RESET}"
+
+            # Add move count
+            board_str += f"\n{Colors.BOLD}Moves:{Colors.RESET} {len(self.move_history)}"
+
+        return board_str
+
+    def get_board_string(self, colored: bool = False) -> str:
+        """Get a string representation of the board with optional colors."""
+        # Symbols for each piece type
+        if colored:
+            symbols = {
+                self.EMPTY: f"{Colors.CYAN}·{Colors.RESET}",
+                self.AMAZON1: f"{Colors.BRIGHT_WHITE}{Colors.BOLD}♕{Colors.RESET}",  # White queen
+                self.AMAZON2: f"{Colors.BRIGHT_BLACK}{Colors.BOLD}♛{Colors.RESET}",  # Black queen
+                self.ARROW: f"{Colors.RED}{Colors.BOLD}✕{Colors.RESET}"  # Arrow
+            }
+            # Beautiful header with box drawing
+            header = f"{Colors.BOLD}   ╔" + "═══" * (self.board_size[1] - 1) + "╗{Colors.RESET}\n"
+            header += f"{Colors.BOLD}   ║"
+            for col in range(self.board_size[1]):
+                header += f"{col:2}"
+            header += f" ║{Colors.RESET}\n"
+            header += f"{Colors.BOLD}   ╠" + "═══" * (self.board_size[1] - 1) + "╣{Colors.RESET}\n"
+
+            # Chess-style coordinates (A, B, C...)
+            coord_labels = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+            row_labels = [coord_labels[i] for i in range(self.board_size[0])]
+        else:
+            symbols = {
+                self.EMPTY: '.',
+                self.AMAZON1: 'W',  # White
+                self.AMAZON2: 'B',  # Black
+                self.ARROW: 'X'
+            }
+            # Header with coordinates
+            header = "   "
+            for col in range(self.board_size[1]):
+                header += f"{col:2}"
+            header += "\n"
+
+            # Numeric row labels
+            row_labels = [str(i) for i in range(self.board_size[0])]
+
+        board_str = header
+
+        for row in range(self.board_size[0]):
+            if colored:
+                # Row label with alternating background for readability
+                if row % 2 == 0:
+                    row_header = f"{Colors.BOLD}{row_labels[row]} {Colors.RESET} "
+                else:
+                    row_header = f"{Colors.BOLD}{Colors.BG_BLACK}{row_labels[row]} {Colors.RESET} "
+            else:
+                row_header = f"{row_labels[row]}: "
+
+            board_str += row_header
+
+            for col in range(self.board_size[1]):
+                cell = self._board[row, col]
+                symbol = symbols[cell]
+
+                if colored:
+                    # Add checkerboard pattern with colors
+                    if (row + col) % 2 == 0:
+                        board_str += f"{Colors.BG_WHITE}{symbol}{Colors.RESET} "
+                    else:
+                        board_str += f"{Colors.BG_BLACK}{symbol}{Colors.RESET} "
+                else:
+                    board_str += symbol + " "
+
+            board_str += "\n"
+
+        # Add game state info if colored
+        if colored:
+            board_str += f"\n{Colors.BOLD}Game Status:{Colors.RESET} "
+            if self.game_state == GameState.ONGOING:
+                current_player_name = "White" if self.current_player == Player.PLAYER1 else "Black"
+                current_color = Colors.BRIGHT_WHITE if self.current_player == Player.PLAYER1 else Colors.BRIGHT_BLACK
+                board_str += f"{Colors.GREEN}In Progress{Colors.RESET} - {current_color}{current_player_name}{Colors.RESET}'s turn"
+            elif self.game_state == GameState.PLAYER1_WIN:
+                board_str += f"{Colors.BRIGHT_WHITE}White Wins!{Colors.RESET}"
+            elif self.game_state == GameState.PLAYER2_WIN:
+                board_str += f"{Colors.BRIGHT_BLACK}Black Wins!{Colors.RESET}"
+            else:
+                board_str += f"{Colors.YELLOW}Draw{Colors.RESET}"
+
+            # Add move count
+            board_str += f"\n{Colors.BOLD}Moves:{Colors.RESET} {len(self.move_history)}"
 
         return board_str

@@ -93,6 +93,12 @@ class GameWidget(QWidget):
 
     def handle_position_clicked(self, position):
         """Handle clicking on a board position."""
+        # Check if it's human player's turn
+        current_player = self.game.get_current_player()
+        if current_player in self.game_engine.ai_players:
+            # It's AI's turn, ignore human clicks
+            return
+
         game_name = type(self.game).__name__
 
         if "Amazon" in game_name:
@@ -261,3 +267,142 @@ class GameWidget(QWidget):
         self.game_engine.reset()
         self.reset_amazon_selection()
         self.update_display()
+
+    # DEBUG INTERFACES - 后门接口
+    def get_game_debug_info(self) -> Dict[str, Any]:
+        """获取游戏调试信息 - Get game debug information for backdoor access"""
+        board_info = self.board.get_debug_info() if hasattr(self.board, 'get_debug_info') else {}
+        return {
+            'game_widget': {
+                'selected_position': (int(self.selected_position.row), int(self.selected_position.col)) if self.selected_position else None,
+                'amazon_move_state': getattr(self, 'amazon_move_state', None),
+                'pending_amazon_move': {
+                    'amazon_from': (int(self.pending_amazon_move.amazon_from.row), int(self.pending_amazon_move.amazon_from.col)) if self.pending_amazon_move and self.pending_amazon_move.amazon_from else None,
+                    'amazon_to': (int(self.pending_amazon_move.amazon_to.row), int(self.pending_amazon_move.amazon_to.col)) if self.pending_amazon_move and self.pending_amazon_move.amazon_to else None
+                } if self.pending_amazon_move else None
+            },
+            'game_engine': {
+                'current_player': self.game_engine.get_current_player().value if self.game_engine.get_current_player() else None,
+                'game_state': self.game_engine.get_game_state().value if self.game_engine.get_game_state() else None,
+                'move_count': len(self.game_engine.get_move_history())
+            },
+            'board': board_info
+        }
+
+    def export_full_game_state(self) -> str:
+        """导出完整游戏状态 - Export full game state for external analysis"""
+        import json
+        debug_info = self.get_game_debug_info()
+
+        # Add board state if available
+        if hasattr(self.board, 'export_game_state'):
+            debug_info['board_state'] = json.loads(self.board.export_game_state())
+
+        # Add game engine state
+        if hasattr(self.game_engine.game, 'get_board_representation'):
+            debug_info['engine_board'] = self.game_engine.game.get_board_representation().tolist() if hasattr(self.game_engine.game.get_board_representation(), 'tolist') else str(self.game_engine.game.get_board_representation())
+
+        return json.dumps(debug_info, indent=2, ensure_ascii=False)
+
+    def make_debug_move(self, move_data: Dict[str, Any]) -> bool:
+        """执行调试移动 - Make a debug move from backdoor"""
+        try:
+            # Use game board's debug move method if available
+            if hasattr(self.board, 'make_debug_move'):
+                success = self.board.make_debug_move(move_data)
+                if success:
+                    self.update_display()
+                return success
+
+            # Fallback: try to create move directly
+            from core.game_base import Player, Position
+
+            player = Player(move_data.get('player', self.game_engine.current_player.value))
+
+            if move_data.get('type') == 'AmazonMove':
+                amazon_move = AmazonMove(
+                    player,
+                    Position(*move_data['from']),
+                    Position(*move_data['to']),
+                    Position(*move_data['arrow_shot']) if move_data.get('arrow_shot') else None
+                )
+                return self.game_engine.make_move(amazon_move)
+            elif move_data.get('type') == 'GomokuMove':
+                gomoku_move = GomokuMove(player, Position(*move_data['position']))
+                return self.game_engine.make_move(gomoku_move)
+            elif move_data.get('type') == 'PositionMove':
+                from core.game_base import Move
+                pos_move = Move(player, Position(*move_data['position']))
+                return self.game_engine.make_move(pos_move)
+
+        except Exception as e:
+            print(f"Debug move failed: {e}")
+        return False
+
+    def set_debug_mode(self, enabled: bool):
+        """设置调试模式 - Enable/disable debug mode"""
+        if hasattr(self.board, 'set_debug_mode'):
+            self.board.set_debug_mode(enabled)
+
+        if enabled:
+            self.setStyleSheet("GameWidget { border: 2px solid magenta; }")
+            self.game_title_label.setText(f"{type(self.game).__name__} [DEBUG MODE]")
+            self.game_title_label.setStyleSheet("font-size: 16px; font-weight: bold; color: magenta;")
+        else:
+            self.setStyleSheet("")
+            self.game_title_label.setText(type(self.game).__name__)
+            self.game_title_label.setStyleSheet("font-size: 16px; font-weight: bold; color: black;")
+
+        self.update()
+
+    def get_ai_debug_info(self) -> Dict[str, Any]:
+        """获取AI调试信息 - Get AI debug information"""
+        ai_info = {}
+
+        # Get AI players info
+        for player_obj, ai_player in self.game_engine.ai_players.items():
+            ai_info[f"Player_{player_obj.value}"] = {
+                'player_type': type(ai_player).__name__,
+                'player_value': ai_player.player.value if ai_player.player else None,
+                'ai_name': ai_player.name,
+                'thinking': ai_player.thinking,
+                'search_depth': getattr(ai_player, 'depth', None),
+                'time_limit': getattr(ai_player, 'max_time', None),
+                'use_iterative_deepening': getattr(ai_player, 'use_iterative_deepening', None)
+            }
+
+        return ai_info
+
+    def force_ai_move(self, player_value: int = None) -> bool:
+        """强制AI移动 - Force AI to make a move (debug override)"""
+        try:
+            from core.game_base import Player
+
+            if player_value is not None:
+                player = Player(player_value)
+            else:
+                player = self.game_engine.current_player
+
+            if self.game_engine.make_ai_move(player):
+                self.update_display()
+                return True
+            return False
+        except Exception as e:
+            print(f"Force AI move failed: {e}")
+            return False
+
+    def skip_current_turn(self) -> bool:
+        """跳过当前回合 - Skip current turn (debug)"""
+        try:
+            # Only works if game engine supports it
+            if hasattr(self.game_engine, 'skip_turn'):
+                success = self.game_engine.skip_turn()
+                if success:
+                    self.update_display()
+                return success
+            else:
+                print("Skip turn not supported by current game engine")
+                return False
+        except Exception as e:
+            print(f"Skip turn failed: {e}")
+            return False

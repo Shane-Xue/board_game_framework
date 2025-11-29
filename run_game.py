@@ -34,6 +34,7 @@ def main():
         from core.game_engine import GameEngine
         from games.amazon_game import AmazonGame
         from games.gomoku_game import GomokuGame
+        from gui.main_window import MainWindow
 
         print("🚀 Loading Board Game Framework...")
 
