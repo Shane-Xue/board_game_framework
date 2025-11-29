@@ -1,0 +1,4 @@
+PyQt6>=6.5.0
+numpy>=1.24.0
+pygame>=2.5.0
+PyInstaller>=5.13.0

@@ -1,0 +1,47 @@
+# Python cache files
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+
+# Build directories
+build/
+dist/
+dist_linux/
+final_package/
+
+# Virtual environments
+venv*/
+env/
+.venv/
+
+# IDE files
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# Training data and models (can be large, but keep source code)
+models/
+training_data/
+*.pkl
+*.pt
+
+# Temporary files
+*.tmp
+*.bak
+*~
+
+# Logs
+*.log
+
+# Keep important source code
+!*.py
+!*.md
+!requirements.txt
+!README*.md
+!assets/
