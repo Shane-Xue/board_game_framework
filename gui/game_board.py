@@ -268,6 +268,10 @@ class GameBoard(QWidget):
             self.draw_chinese_chess_pieces(painter, board_rep)
         elif "Chushogi" in game_name:
             self.draw_chushogi_pieces(painter, board_rep)
+        elif "Chinese" in game_name:
+            self.draw_chinese_chess_pieces(painter, board_rep)
+        elif "Chushogi" in game_name:
+            self.draw_chushogi_pieces(painter, board_rep)
         else:
             # Generic drawing for other games
             self.draw_generic_pieces(painter, board_rep)

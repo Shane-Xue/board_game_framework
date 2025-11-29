@@ -5,7 +5,6 @@ Factory for creating game instances.
 from typing import Dict, Type, List
 from .game_base import GameBase
 
-
 class GameFactory:
     """Factory class for creating game instances."""
 
@@ -24,6 +23,11 @@ class GameFactory:
         return cls._games[name](**kwargs)
 
     @classmethod
+    def register_game(cls, name: str, game_class: Type[GameBase]):
+        """Register a game class with the factory."""
+        cls._games[name] = game_class
+
+    @classmethod
     def get_available_games(cls) -> List[str]:
         """Get a list of all available games."""
         return list(cls._games.keys())
@@ -33,7 +37,6 @@ class GameFactory:
         """Get information about a specific game."""
         if name not in cls._games:
             raise ValueError(f"Game '{name}' not registered.")
-
         game_class = cls._games[name]
         return {
             'name': name,
@@ -46,7 +49,7 @@ class GameFactory:
     @classmethod
     def get_all_games_info(cls) -> Dict[str, Dict]:
         """Get information about all registered games."""
-        return {name: cls.get_game_info(name) for name in cls._games}
+        return {name: cls.get_game_info(name) for name in cls._games.keys()}
 
 # Auto-register available games when module is imported
 def _auto_register_games():
@@ -70,11 +73,16 @@ def _auto_register_games():
         pass
 
     try:
+        from games.chinese_chess_game import ChineseChessGame
+        GameFactory.register_game('chinese_chess', ChineseChessGame)
+    except ImportError:
+        pass
+
+    try:
         from games.chushogi_game import ChuShogiGame
         GameFactory.register_game('chushogi', ChuShogiGame)
     except ImportError:
         pass
 
-
-# Auto-register games on module import
+    # Auto-register games on module import
 _auto_register_games()
