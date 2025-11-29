@@ -10,10 +10,8 @@ import os
 import io
 from pathlib import Path
 
-# Set UTF-8 encoding for console output
-import io
-sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding='utf-8')
-sys.stderr = io.TextIOWrapper(sys.stderr.buffer, encoding='utf-8')
+# Simple solution: keep original stdout/stderr for debugging
+# Don't wrap them to avoid I/O issues
 
 # Add project root to Python path
 PROJECT_ROOT = Path(__file__).parent

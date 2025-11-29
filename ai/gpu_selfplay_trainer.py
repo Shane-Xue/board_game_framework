@@ -171,8 +171,8 @@ class GPUSelfPlayTrainer:
         """Count total parameters in model."""
         return sum(p.numel() for p in self.model.parameters())
 
-    def train_self_play(self, num_iterations: int = 1000,
-                       games_per_iteration: int = 100,
+    def train_self_play(self, num_iterations: int = 100,
+                       games_per_iteration: int = 20,  # Reduced from 100 to 20
                        progress_callback: Optional[callable] = None):
         """Run self-play training loop."""
         print(f"[GPU Trainer] Starting self-play training: {num_iterations} iterations, {games_per_iteration} games each")
@@ -229,10 +229,16 @@ class GPUSelfPlayTrainer:
         training_examples = []
         game_stats = {'p1_wins': 0, 'p2_wins': 0, 'draws': 0}
 
+        # Progress reporting
+        print(f"[GPU Trainer] 0/{num_games} games completed...")
+
         with ThreadPoolExecutor(max_workers=min(4, num_games)) as executor:
             futures = [executor.submit(self._play_selfplay_game, i) for i in range(num_games)]
 
-            for future in as_completed(futures):
+            for i, future in enumerate(as_completed(futures)):
+                if self.stop_event.is_set():
+                    break
+
                 try:
                     game_examples, result = future.result()
                     training_examples.extend(game_examples)
@@ -245,12 +251,32 @@ class GPUSelfPlayTrainer:
                     else:
                         game_stats['draws'] += 1
 
+                    # Progress update EVERY game (for better UI feedback)
+                    progress = (i + 1) / num_games * 100
+                    print(f"[GPU Trainer] Progress: {progress:.1f}% - {i+1}/{num_games} games "
+                          f"(P1: {game_stats['p1_wins']}, P2: {game_stats['p2_wins']}, Draws: {game_stats['draws']})")
+
+                    # Update training stats for progress callback
+                    self.training_stats['current_games_in_iteration'] = i + 1
+                    self.training_stats['total_games_in_iteration'] = num_games
+                    self.training_stats['current_game_progress'] = progress
+
                 except Exception as e:
-                    print(f"[GPU Trainer] Error in self-play game: {e}")
+                    print(f"[GPU Trainer] Error in game {i}: {e}")
+
+        # Final statistics
+        total_games = game_stats['p1_wins'] + game_stats['p2_wins'] + game_stats['draws']
+        if total_games > 0:
+            p1_win_rate = game_stats['p1_wins'] / total_games * 100
+            p2_win_rate = game_stats['p2_wins'] / total_games * 100
+            draw_rate = game_stats['draws'] / total_games * 100
+            print(f"[GPU Trainer] Game Results - P1: {p1_win_rate:.1f}%, P2: {p2_win_rate:.1f}%, Draws: {draw_rate:.1f}%")
 
         # Add to training buffer
         with self.lock:
             self.training_buffer.extend(training_examples)
+
+        return training_examples
 
         # Report statistics
         total_games = game_stats['p1_wins'] + game_stats['p2_wins'] + game_stats['draws']

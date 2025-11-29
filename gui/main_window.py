@@ -62,7 +62,7 @@ class NewGameDialog(QDialog):
         ai_layout.addRow("Player 1:", self.player1_human_checkbox)
 
         self.player1_ai_combo = QComboBox()
-        self.player1_ai_combo.addItems(["Random", "Minimax"])
+        self.player1_ai_combo.addItems(["Random", "Minimax", "Neural Network"])
         ai_layout.addRow("AI Type:", self.player1_ai_combo)
 
         self.player1_depth_spin = QSpinBox()
@@ -74,7 +74,7 @@ class NewGameDialog(QDialog):
         ai_layout.addRow("Player 2:", self.player2_human_checkbox)
 
         self.player2_ai_combo = QComboBox()
-        self.player2_ai_combo.addItems(["Random", "Minimax"])
+        self.player2_ai_combo.addItems(["Random", "Minimax", "Neural Network"])
         ai_layout.addRow("AI Type:", self.player2_ai_combo)
 
         self.player2_depth_spin = QSpinBox()
@@ -136,35 +136,93 @@ class TrainingDialog(QDialog):
         super().__init__(parent)
         self.setWindowTitle("AI Training")
         self.setModal(True)
-        self.resize(400, 250)
+        self.resize(500, 350)
 
         layout = QFormLayout()
 
-        # Training parameters
+        # Game selection for training
+        self.game_combo = QComboBox()
+        from core.game_factory import GameFactory
+        available_games = GameFactory.get_available_games()
+        self.game_combo.addItems(available_games)
+        layout.addRow("Game to Train:", self.game_combo)
+
+        # Training type selection
+        self.training_type_combo = QComboBox()
+        self.training_type_combo.addItems(["GPU Self-Play (AlphaZero)", "Classic AI vs AI"])
+        layout.addRow("Training Type:", self.training_type_combo)
+
+        # Training parameters for GPU self-play
+        self.gpu_group = QGroupBox("GPU Self-Play Settings")
+        gpu_layout = QFormLayout()
+
+        self.iterations_spin = QSpinBox()
+        self.iterations_spin.setRange(1, 1000)
+        self.iterations_spin.setValue(50)
+        gpu_layout.addRow("Training Iterations:", self.iterations_spin)
+
+        self.games_per_iteration_spin = QSpinBox()
+        self.games_per_iteration_spin.setRange(1, 100)
+        self.games_per_iteration_spin.setValue(20)
+        gpu_layout.addRow("Games per Iteration:", self.games_per_iteration_spin)
+
+        self.monte_carlo_simulations_spin = QSpinBox()
+        self.monte_carlo_simulations_spin.setRange(50, 2000)
+        self.monte_carlo_simulations_spin.setValue(400)
+        gpu_layout.addRow("MCTS Simulations:", self.monte_carlo_simulations_spin)
+
+        self.gpu_group.setLayout(gpu_layout)
+        layout.addRow(self.gpu_group)
+
+        # Training parameters for classic AI vs AI
+        self.classic_group = QGroupBox("Classic AI vs AI Settings")
+        classic_layout = QFormLayout()
+
         self.num_games_spin = QSpinBox()
         self.num_games_spin.setRange(10, 10000)
         self.num_games_spin.setValue(1000)
         self.num_games_spin.setSingleStep(100)
-        layout.addRow("Number of Games:", self.num_games_spin)
+        classic_layout.addRow("Number of Games:", self.num_games_spin)
 
         self.ai1_depth_spin = QSpinBox()
         self.ai1_depth_spin.setRange(1, 6)
         self.ai1_depth_spin.setValue(3)
-        layout.addRow("AI 1 Depth:", self.ai1_depth_spin)
+        classic_layout.addRow("AI 1 Depth:", self.ai1_depth_spin)
 
         self.ai2_depth_spin = QSpinBox()
         self.ai2_depth_spin.setRange(1, 6)
         self.ai2_depth_spin.setValue(3)
-        layout.addRow("AI 2 Depth:", self.ai2_depth_spin)
+        classic_layout.addRow("AI 2 Depth:", self.ai2_depth_spin)
 
         self.concurrent_games_spin = QSpinBox()
         self.concurrent_games_spin.setRange(1, 8)
         self.concurrent_games_spin.setValue(4)
-        layout.addRow("Concurrent Games:", self.concurrent_games_spin)
+        classic_layout.addRow("Concurrent Games:", self.concurrent_games_spin)
+
+        self.classic_group.setLayout(classic_layout)
+        layout.addRow(self.classic_group)
 
         # Progress
         self.progress_bar = QProgressBar()
         layout.addRow("Progress:", self.progress_bar)
+
+        # Model save location
+        from pathlib import Path
+        model_location_layout = QHBoxLayout()
+        self.model_location_label = QLabel("models/")
+        self.browse_location_button = QPushButton("Browse...")
+        self.browse_location_button.clicked.connect(self.browse_model_location)
+        model_location_layout.addWidget(QLabel("Model Save Location:"))
+        model_location_layout.addWidget(self.model_location_label)
+        model_location_layout.addWidget(self.browse_location_button)
+        layout.addRow(model_location_layout)
+
+        # Training status label
+        self.status_label = QLabel("Ready to start training")
+        layout.addRow("Status:", self.status_label)
+
+        # Store model directory
+        self.model_directory = Path("models")
 
         # Buttons
         buttons = QHBoxLayout()
@@ -180,61 +238,192 @@ class TrainingDialog(QDialog):
         # Connect signals
         self.start_button.clicked.connect(self.start_training)
         self.stop_button.clicked.connect(self.stop_training)
+        self.training_type_combo.currentTextChanged.connect(self._update_visibility)
+
+        # Initialize visibility
+        self._update_visibility()
 
         self.trainer = None
+        self.training_thread = None
+
+    def closeEvent(self, event):
+        """Handle dialog close event."""
+        if self.training_thread and self.training_thread.isRunning():
+            self.stop_training()
+        super().closeEvent(event)
+
+    def browse_model_location(self):
+        """Browse for model save location."""
+        from PyQt6.QtWidgets import QFileDialog
+        selected_dir = QFileDialog.getExistingDirectory(self, "Select Model Save Directory")
+        if selected_dir:
+            self.model_directory = Path(selected_dir)
+            self.model_location_label.setText(str(self.model_directory))
+
+    def _update_visibility(self):
+        """Update visibility of settings groups based on training type."""
+        is_gpu = self.training_type_combo.currentText() == "GPU Self-Play (AlphaZero)"
+        self.gpu_group.setVisible(is_gpu)
+        self.classic_group.setVisible(not is_gpu)
 
     def start_training(self):
         """Start the AI training."""
-        from ai.ai_trainer import AITrainer
+        try:
+            # Get selected game type
+            game_type = self.game_combo.currentText()
+            from core.game_factory import GameFactory
+            game_class = GameFactory._games[game_type]
 
-        # Get game type from main window
-        main_window = self.parent()
-        if not main_window or not hasattr(main_window, 'current_game'):
-            QMessageBox.warning(self, "Error", "Please start a game first.")
-            return
+            is_gpu_training = self.training_type_combo.currentText() == "GPU Self-Play (AlphaZero)"
 
-        game_class = type(main_window.current_game)
+            if is_gpu_training:
+                # GPU Self-Play Training
+                from ai.gpu_selfplay_trainer import GPUSelfPlayTrainer
+                self.trainer = GPUSelfPlayTrainer(game_class, str(self.model_directory))
 
-        # Create trainer
-        self.trainer = AITrainer(game_class)
+                # Create worker for GPU training
+                self.training_thread = QThread()
+                self.training_worker = GPUTrainingWorker(self.trainer,
+                                                        self.iterations_spin.value(),
+                                                        self.games_per_iteration_spin.value())
+                self.training_worker.moveToThread(self.training_thread)
 
-        # Start training in thread
-        self.training_thread = QThread()
-        self.training_worker = TrainingWorker(self.trainer,
-                                            self.num_games_spin.value(),
-                                            self.ai1_depth_spin.value(),
-                                            self.ai2_depth_spin.value(),
-                                            self.concurrent_games_spin.value())
-        self.training_worker.moveToThread(self.training_thread)
+                # Update UI for GPU training
+                max_progress = self.iterations_spin.value() * self.games_per_iteration_spin.value()
+                self.status_label.setText("Starting GPU Self-Play training...")
 
-        # Connect signals
-        self.training_worker.progress_updated.connect(self.update_progress)
-        self.training_worker.training_finished.connect(self.training_finished)
-        self.training_thread.started.connect(self.training_worker.run)
+            else:
+                # Classic AI vs AI Training
+                from ai.ai_trainer import AITrainer
+                self.trainer = AITrainer(game_class)
 
-        # Update UI
-        self.start_button.setEnabled(False)
-        self.stop_button.setEnabled(True)
-        self.progress_bar.setRange(0, self.num_games_spin.value())
-        self.progress_bar.setValue(0)
+                # Create worker for classic training
+                self.training_thread = QThread()
+                self.training_worker = TrainingWorker(self.trainer,
+                                                    self.num_games_spin.value(),
+                                                    self.ai1_depth_spin.value(),
+                                                    self.ai2_depth_spin.value(),
+                                                    self.concurrent_games_spin.value())
+                self.training_worker.moveToThread(self.training_thread)
 
-        # Start thread
-        self.training_thread.start()
+                # Update UI for classic training
+                max_progress = self.num_games_spin.value()
+                self.status_label.setText("Starting classic AI vs AI training...")
+
+            # Connect signals
+            self.training_worker.progress_updated.connect(self.update_progress)
+            self.training_worker.status_updated.connect(self.update_status)
+            self.training_worker.training_finished.connect(self.training_finished)
+            self.training_thread.started.connect(self.training_worker.run)
+
+            # Update UI
+            self.start_button.setEnabled(False)
+            self.stop_button.setEnabled(True)
+            self.progress_bar.setRange(0, max_progress)
+            self.progress_bar.setValue(0)
+
+            # Start thread
+            self.training_thread.start()
+
+        except Exception as e:
+            QMessageBox.critical(self, "Training Error", f"Failed to start training: {e}")
+            print(f"Training start error: {e}")
+            import traceback
+            traceback.print_exc()
 
     def stop_training(self):
         """Stop the AI training."""
-        if self.trainer:
-            self.trainer.stop_training()
+        try:
+            if self.trainer:
+                self.trainer.stop_training()
+
+            if self.training_thread and self.training_thread.isRunning():
+                self.training_thread.quit()
+                self.training_thread.wait(5000)  # Wait up to 5 seconds
+                if self.training_thread.isRunning():
+                    self.training_thread.terminate()
+                    self.training_thread.wait(2000)  # Force kill if still running
+
+            self.status_label.setText("Training stopped by user")
+            self.start_button.setEnabled(True)
+            self.stop_button.setEnabled(False)
+
+        except Exception as e:
+            print(f"Error stopping training: {e}")
+            self.status_label.setText(f"Error stopping training: {e}")
 
     def update_progress(self, progress):
         """Update the progress bar."""
         self.progress_bar.setValue(progress)
 
+    def update_status(self, status):
+        """Update the status label."""
+        self.status_label.setText(status)
+
     def training_finished(self):
         """Handle training completion."""
         self.start_button.setEnabled(True)
         self.stop_button.setEnabled(False)
+        self.status_label.setText("Training completed!")
         QMessageBox.information(self, "Training Complete", "AI training has completed!")
+
+
+class GPUTrainingWorker(QObject):
+    """Worker for GPU self-play training in a separate thread."""
+
+    progress_updated = pyqtSignal(int)
+    status_updated = pyqtSignal(str)
+    training_finished = pyqtSignal()
+
+    def __init__(self, trainer, num_iterations, games_per_iteration):
+        super().__init__()
+        self.trainer = trainer
+        self.num_iterations = num_iterations
+        self.games_per_iteration = games_per_iteration
+
+    def run(self):
+        """Run the GPU training process."""
+        try:
+            def progress_callback(stats):
+                # Check if training should stop
+                if hasattr(self.trainer, 'stop_event') and self.trainer.stop_event.is_set():
+                    return False  # Signal to stop training
+
+                # Calculate total games completed (iterations * games_per_iteration + current games in iteration)
+                current_iteration = stats.get('iteration', 0)
+                current_games_in_iter = stats.get('current_games_in_iteration', 0)
+                games_per_iteration = stats.get('total_games_in_iteration', self.games_per_iteration)
+
+                # Total progress = completed iterations * games_per_iteration + current games in this iteration
+                total_games_completed = (current_iteration - 1) * games_per_iteration + current_games_in_iter
+
+                # Send game-level progress (more granular)
+                self.progress_updated.emit(total_games_completed)
+
+                # Send status update with more details
+                status = f"Iteration {current_iteration}/{self.num_iterations}"
+                status += f" | Game {current_games_in_iter}/{games_per_iteration}"
+                status += f" | Total Games: {stats.get('total_games', 0)}"
+                status += f" | Positions: {stats.get('total_positions', 0)}"
+                if 'loss_history' in stats and stats['loss_history']:
+                    status += f" | Loss: {stats['loss_history'][-1]:.4f}"
+                self.status_updated.emit(status)
+                return True  # Continue training
+
+            # Start GPU training
+            self.status_updated.emit("Starting GPU Self-Play training...")
+            self.trainer.train_self_play(
+                num_iterations=self.num_iterations,
+                games_per_iteration=self.games_per_iteration,
+                progress_callback=progress_callback
+            )
+
+        except Exception as e:
+            error_msg = f"Training error: {e}"
+            print(error_msg)
+            self.status_updated.emit(error_msg)
+        finally:
+            self.training_finished.emit()
 
 
 class TrainingWorker(QObject):
@@ -510,8 +699,94 @@ class MainWindow(QMainWindow):
 
     def update_ai_settings(self, settings):
         """Update AI settings."""
-        # This would update the AI parameters dynamically
-        pass
+        if not self.game_engine:
+            return
+
+        # Apply AI settings for player 1
+        if settings.get('player1', {}).get('enabled', False):
+            if 'type' in settings['player1']:
+                ai_type = settings['player1']['type']
+
+                if ai_type == 'Neural Network':
+                    try:
+                        from ai.neural_network_ai import NeuralNetworkAI
+                        from pathlib import Path
+                        import torch
+                        model_dir = Path("models")
+                        model_path = model_dir / "latest_model.pt"
+
+                        ai = NeuralNetworkAI(
+                            player=Player.PLAYER1,
+                            model_path=str(model_path) if model_path.exists() else None,
+                            device='cuda' if torch.cuda.is_available() else 'cpu',
+                            name="NeuralAI_P1"
+                        )
+                        print(f"[Main Window] Created Neural Network AI for Player 1: {ai.get_stats()}")
+                    except Exception as e:
+                        print(f"[Main Window] Failed to create Neural Network AI: {e}")
+                        # Fallback to Minimax AI
+                        from ai.minimax_ai import MinimaxAI
+                        ai = MinimaxAI(
+                            Player.PLAYER1,
+                            depth=settings['player1'].get('depth', 3),
+                            name="MinimaxAI_P1_Fallback"
+                        )
+                else:
+                    # Fallback to Minimax AI
+                    from ai.minimax_ai import MinimaxAI
+                    ai = MinimaxAI(
+                        Player.PLAYER1,
+                        depth=settings['player1'].get('depth', 3),
+                        name="MinimaxAI_P1"
+                    )
+
+                self.game_engine.register_ai(Player.PLAYER1, ai)
+                print(f"[Main Window] Player 1 AI updated: {ai.name}")
+
+        # Apply AI settings for player 2
+        if settings.get('player2', {}).get('enabled', False):
+            if 'type' in settings['player2']:
+                ai_type = settings['player2']['type']
+
+                if ai_type == 'Neural Network':
+                    try:
+                        from ai.neural_network_ai import NeuralNetworkAI
+                        from pathlib import Path
+                        import torch
+                        model_dir = Path("models")
+                        model_path = model_dir / "latest_model.pt"
+
+                        ai = NeuralNetworkAI(
+                            player=Player.PLAYER2,
+                            model_path=str(model_path) if model_path.exists() else None,
+                            device='cuda' if torch.cuda.is_available() else 'cpu',
+                            name="NeuralAI_P2"
+                        )
+                        print(f"[Main Window] Created Neural Network AI for Player 2: {ai.get_stats()}")
+                    except Exception as e:
+                        print(f"[Main Window] Failed to create Neural Network AI: {e}")
+                        # Fallback to Minimax AI
+                        from ai.minimax_ai import MinimaxAI
+                        ai = MinimaxAI(
+                            Player.PLAYER2,
+                            depth=settings['player2'].get('depth', 3),
+                            name="MinimaxAI_P2_Fallback"
+                        )
+                else:
+                    # Fallback to Minimax AI
+                    from ai.minimax_ai import MinimaxAI
+                    ai = MinimaxAI(
+                        Player.PLAYER2,
+                        depth=settings['player2'].get('depth', 3),
+                        name="MinimaxAI_P2"
+                    )
+
+                self.game_engine.register_ai(Player.PLAYER2, ai)
+                print(f"[Main Window] Player 2 AI updated: {ai.name}")
+
+        # Update control panel display
+        if hasattr(self, 'control_panel'):
+            self.control_panel.update_ai_display(settings)
 
     def show_training_dialog(self):
         """Show the training dialog."""

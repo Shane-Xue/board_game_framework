@@ -367,13 +367,104 @@ class ControlPanel(QWidget):
 
     def save_game(self):
         """Save the current game."""
-        # Implement save game logic
-        pass
+        from PyQt6.QtWidgets import QFileDialog, QMessageBox
+        import json
+        from pathlib import Path
+
+        try:
+            # Get parent main window to access game engine
+            parent = self.parent()
+            while parent and not hasattr(parent, 'game_engine'):
+                parent = parent.parent()
+
+            if not parent or not parent.game_engine:
+                QMessageBox.warning(self, "Save Error", "No game is currently active.")
+                return
+
+            # Get save location
+            file_path, _ = QFileDialog.getSaveFileName(
+                self,
+                "Save Game",
+                str(Path("saved_games") / "game_save.json"),
+                "JSON Files (*.json);;All Files (*)"
+            )
+
+            if not file_path:
+                return
+
+            # Get game state
+            game_engine = parent.game_engine
+            game_data = {
+                'game_type': type(parent.current_game).__name__,
+                'board_size': parent.current_game.board_size,
+                'current_player': game_engine.get_current_player().name,
+                'move_history': getattr(game_engine, 'move_history', []),
+                'game_state': game_engine.get_game_state().value,
+                'moves': game_engine.get_move_count()
+            }
+
+            # Save to file
+            with open(file_path, 'w') as f:
+                json.dump(game_data, f, indent=2)
+
+            QMessageBox.information(self, "Save Complete", f"Game saved to {file_path}")
+
+        except Exception as e:
+            QMessageBox.critical(self, "Save Error", f"Failed to save game: {e}")
 
     def load_game(self):
         """Load a saved game."""
-        # Implement load game logic
-        pass
+        from PyQt6.QtWidgets import QFileDialog, QMessageBox
+        import json
+        from pathlib import Path
+
+        try:
+            # Get file to load
+            file_path, _ = QFileDialog.getOpenFileName(
+                self,
+                "Load Game",
+                str(Path("saved_games")),
+                "JSON Files (*.json);;All Files (*)"
+            )
+
+            if not file_path:
+                return
+
+            # Load game data
+            with open(file_path, 'r') as f:
+                game_data = json.load(f)
+
+            # Get parent main window
+            parent = self.parent()
+            while parent and not hasattr(parent, 'start_new_game'):
+                parent = parent.parent()
+
+            if not parent:
+                QMessageBox.warning(self, "Load Error", "Could not find main window.")
+                return
+
+            # Create game settings from saved data
+            settings = {
+                'game_type': game_data['game_type'],
+                'board_size': tuple(game_data['board_size']),
+                'player1_human': True,
+                'player2_human': True,  # Load as human vs human by default
+                'player1_ai_type': 'Random',
+                'player1_ai_depth': 3,
+                'player2_ai_type': 'Random',
+                'player2_ai_depth': 3
+            }
+
+            # Start new game with saved settings
+            parent.start_new_game(settings)
+
+            # Note: For full restoration, we'd need to restore the exact move history
+            # This is a simplified version that starts a new game with the same settings
+            QMessageBox.information(self, "Load Complete",
+                f"Game loaded from {file_path}\n\nNote: Starting new game with saved settings.\nFull move history restoration not yet implemented.")
+
+        except Exception as e:
+            QMessageBox.critical(self, "Load Error", f"Failed to load game: {e}")
 
     def reset_statistics(self):
         """Reset all statistics."""
@@ -402,3 +493,24 @@ class ControlPanel(QWidget):
         else:
             self.ai_thinking_progress.setVisible(False)
             # Status will be updated by update_game_info
+
+    def update_ai_display(self, settings: Dict[str, Any]):
+        """Update AI settings display."""
+        # Update AI status label
+        status_text = "AI Status: "
+
+        if settings.get('player1', {}).get('enabled', False):
+            ai_type = settings['player1'].get('type', 'Unknown')
+            status_text += f"P1: {ai_type}"
+
+        if settings.get('player2', {}).get('enabled', False):
+            ai_type = settings['player2'].get('type', 'Unknown')
+            if 'P1:' in status_text:
+                status_text += f", P2: {ai_type}"
+            else:
+                status_text += f"P2: {ai_type}"
+
+        if 'P1:' not in status_text and 'P2:' not in status_text:
+            status_text += "No AI enabled"
+
+        self.ai_status_label.setText(status_text)
