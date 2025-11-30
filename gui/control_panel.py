@@ -8,6 +8,7 @@ from PyQt6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLabel,
                              QGroupBox, QProgressBar, QComboBox,
                              QTabWidget, QFormLayout)
 from PyQt6.QtCore import Qt, pyqtSignal, QTimer
+from .player_profiles import get_profile_manager, select_player_profile, update_profile_stats
 
 
 class ControlPanel(QWidget):
@@ -19,6 +20,8 @@ class ControlPanel(QWidget):
     undo_move_requested = pyqtSignal()
     music_toggled = pyqtSignal(bool)
     ai_settings_changed = pyqtSignal(dict)
+    batch_games_requested = pyqtSignal(dict)
+    batch_games_stop_requested = pyqtSignal()
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -40,6 +43,10 @@ class ControlPanel(QWidget):
         self.ai_settings_tab = self.create_ai_settings_tab()
         self.tab_widget.addTab(self.ai_settings_tab, "AI")
 
+        # Player profiles tab
+        self.profiles_tab = self.create_player_profiles_tab()
+        self.tab_widget.addTab(self.profiles_tab, "Profiles")
+
         # Enhanced audio settings tab
         self.audio_settings_tab = self.create_enhanced_audio_tab()
         self.tab_widget.addTab(self.audio_settings_tab, "Audio")
@@ -47,6 +54,10 @@ class ControlPanel(QWidget):
         # Statistics tab
         self.statistics_tab = self.create_statistics_tab()
         self.tab_widget.addTab(self.statistics_tab, "Stats")
+
+        # Batch games tab
+        self.batch_games_tab = self.create_batch_games_tab()
+        self.tab_widget.addTab(self.batch_games_tab, "Batch")
 
         layout.addWidget(self.tab_widget)
 
@@ -129,8 +140,12 @@ class ControlPanel(QWidget):
         self.p1_ai_enabled = QCheckBox("Enable AI")
         p1_layout.addRow(self.p1_ai_enabled)
 
+        # Get available AI types from unified configuration
+        from ai.ai_config import get_available_ai_types
+        available_ai_types = get_available_ai_types()
+
         self.p1_ai_type = QComboBox()
-        self.p1_ai_type.addItems(["Random", "Minimax", "Neural Network"])
+        self.p1_ai_type.addItems(available_ai_types)
         p1_layout.addRow("AI Type:", self.p1_ai_type)
 
         self.p1_ai_depth = QSpinBox()
@@ -155,7 +170,7 @@ class ControlPanel(QWidget):
         p2_layout.addRow(self.p2_ai_enabled)
 
         self.p2_ai_type = QComboBox()
-        self.p2_ai_type.addItems(["Random", "Minimax", "Neural Network"])
+        self.p2_ai_type.addItems(available_ai_types)
         p2_layout.addRow("AI Type:", self.p2_ai_type)
 
         self.p2_ai_depth = QSpinBox()
@@ -383,7 +398,11 @@ class ControlPanel(QWidget):
             }
         }
 
+        print(f"[ControlPanel] Applying AI settings: {settings}")
         self.ai_settings_changed.emit(settings)
+
+        # Update status display immediately
+        self.update_ai_display(settings)
 
     def toggle_pause(self):
         """Toggle pause state."""
@@ -543,3 +562,512 @@ class ControlPanel(QWidget):
             status_text += "No AI enabled"
 
         self.ai_status_label.setText(status_text)
+
+    def create_batch_games_tab(self) -> QWidget:
+        """Create the batch games configuration tab."""
+        widget = QWidget()
+        layout = QVBoxLayout(widget)
+
+        # Batch configuration group
+        config_group = QGroupBox("Batch Configuration")
+        config_layout = QFormLayout()
+
+        # Number of games
+        self.num_games_spin = QSpinBox()
+        self.num_games_spin.setRange(10, 10000)
+        self.num_games_spin.setValue(100)
+        self.num_games_spin.setSingleStep(10)
+        config_layout.addRow("Number of Games:", self.num_games_spin)
+
+        # Game type
+        self.batch_game_combo = QComboBox()
+        from core.game_factory import GameFactory
+        available_games = GameFactory.get_available_games()
+        self.batch_game_combo.addItems(available_games)
+        config_layout.addRow("Game Type:", self.batch_game_combo)
+
+        # Side switching
+        self.side_switch_checkbox = QCheckBox("Enable Side Switching")
+        self.side_switch_checkbox.setChecked(True)
+        config_layout.addRow("", self.side_switch_checkbox)
+
+        # Concurrent games
+        self.concurrent_games_spin = QSpinBox()
+        self.concurrent_games_spin.setRange(1, 8)
+        self.concurrent_games_spin.setValue(4)
+        config_layout.addRow("Concurrent Games:", self.concurrent_games_spin)
+
+        # Output directory
+        self.output_dir_label = QLabel("batch_results")
+        self.browse_output_button = QPushButton("Browse...")
+        self.browse_output_button.clicked.connect(self.browse_output_directory)
+
+        output_layout = QHBoxLayout()
+        output_layout.addWidget(QLabel("Output Directory:"))
+        output_layout.addWidget(self.output_dir_label)
+        output_layout.addWidget(self.browse_output_button)
+        config_layout.addRow(output_layout)
+
+        config_group.setLayout(config_layout)
+        layout.addWidget(config_group)
+
+        # AI configuration group
+        ai_config_group = QGroupBox("AI Configuration")
+        ai_config_layout = QFormLayout()
+
+        # Get available AI types from unified configuration
+        from ai.ai_config import get_available_ai_types
+        available_ai_types = get_available_ai_types()
+
+        # Player 1 AI
+        self.p1_ai_combo = QComboBox()
+        self.p1_ai_combo.addItems(available_ai_types)
+        ai_config_layout.addRow("Player 1 AI:", self.p1_ai_combo)
+
+        self.p1_depth_spin = QSpinBox()
+        self.p1_depth_spin.setRange(1, 6)
+        self.p1_depth_spin.setValue(3)
+        ai_config_layout.addRow("Player 1 Depth:", self.p1_depth_spin)
+
+        # Player 2 AI
+        self.p2_ai_combo = QComboBox()
+        self.p2_ai_combo.addItems(available_ai_types)
+        ai_config_layout.addRow("Player 2 AI:", self.p2_ai_combo)
+
+        self.p2_depth_spin = QSpinBox()
+        self.p2_depth_spin.setRange(1, 6)
+        self.p2_depth_spin.setValue(3)
+        ai_config_layout.addRow("Player 2 Depth:", self.p2_depth_spin)
+
+        ai_config_group.setLayout(ai_config_layout)
+        layout.addWidget(ai_config_group)
+
+        # Progress group
+        progress_group = QGroupBox("Batch Progress")
+        progress_layout = QVBoxLayout()
+
+        self.batch_progress_bar = QProgressBar()
+        progress_layout.addWidget(self.batch_progress_bar)
+
+        self.batch_status_label = QLabel("Ready to start batch games")
+        progress_layout.addWidget(self.batch_status_label)
+
+        # Batch statistics
+        self.batch_stats_label = QLabel("No batch games run yet")
+        self.batch_stats_label.setWordWrap(True)
+        progress_layout.addWidget(self.batch_stats_label)
+
+        progress_group.setLayout(progress_layout)
+        layout.addWidget(progress_group)
+
+        # Control buttons
+        button_layout = QHBoxLayout()
+
+        self.start_batch_button = QPushButton("Start Batch Games")
+        self.start_batch_button.clicked.connect(self.start_batch_games)
+        button_layout.addWidget(self.start_batch_button)
+
+        self.stop_batch_button = QPushButton("Stop Batch")
+        self.stop_batch_button.clicked.connect(self.stop_batch_games)
+        self.stop_batch_button.setEnabled(False)
+        button_layout.addWidget(self.stop_batch_button)
+
+        self.export_results_button = QPushButton("Export Results")
+        self.export_results_button.clicked.connect(self.export_batch_results)
+        button_layout.addWidget(self.export_results_button)
+
+        layout.addLayout(button_layout)
+        layout.addStretch()
+
+        # Store batch runner reference
+        self.batch_runner = None
+        self.batch_results = None
+
+        return widget
+
+    def browse_output_directory(self):
+        """Browse for output directory."""
+        from PyQt6.QtWidgets import QFileDialog
+        selected_dir = QFileDialog.getExistingDirectory(self, "Select Output Directory")
+        if selected_dir:
+            self.output_dir_label.setText(selected_dir)
+
+    def start_batch_games(self):
+        """Start batch games with current configuration."""
+        config = {
+            'num_games': self.num_games_spin.value(),
+            'game_type': self.batch_game_combo.currentText(),
+            'side_switch': self.side_switch_checkbox.isChecked(),
+            'concurrent_games': self.concurrent_games_spin.value(),
+            'output_dir': self.output_dir_label.text(),
+            'ai1_type': self.p1_ai_combo.currentText(),
+            'ai1_depth': self.p1_depth_spin.value(),
+            'ai2_type': self.p2_ai_combo.currentText(),
+            'ai2_depth': self.p2_depth_spin.value()
+        }
+
+        # Update UI
+        self.start_batch_button.setEnabled(False)
+        self.stop_batch_button.setEnabled(True)
+        self.batch_progress_bar.setRange(0, config['num_games'])
+        self.batch_progress_bar.setValue(0)
+        self.batch_status_label.setText("Starting batch games...")
+
+        # Emit signal to main window
+        self.batch_games_requested.emit(config)
+
+    def stop_batch_games(self):
+        """Stop currently running batch games."""
+        self.batch_status_label.setText("Stopping batch games...")
+        self.batch_games_stop_requested.emit()
+
+    def update_batch_progress(self, progress_data):
+        """Update batch progress."""
+        if 'games_completed' in progress_data:
+            self.batch_progress_bar.setValue(progress_data['games_completed'])
+            completion_rate = progress_data.get('completion_rate', 0)
+            elapsed_time = progress_data.get('elapsed_time', 0)
+
+            status_text = f"Progress: {completion_rate:.1f}% ({progress_data['games_completed']}/{progress_data['total_games']})"
+
+            if elapsed_time > 0:
+                games_per_sec = progress_data['games_completed'] / elapsed_time
+                status_text += f" - {games_per_sec:.2f} games/sec"
+
+            self.batch_status_label.setText(status_text)
+
+    def batch_games_completed(self, results):
+        """Handle batch games completion."""
+        self.batch_results = results
+
+        # Update UI
+        self.start_batch_button.setEnabled(True)
+        self.stop_batch_button.setEnabled(False)
+        self.batch_progress_bar.setValue(results.get('total_games', 0))
+
+        # Update statistics display
+        stats_text = f"Batch completed!\n\n"
+        stats_text += f"Total games: {results.get('total_games', 0)}\n"
+        stats_text += f"Player 1 wins: {results.get('player1_wins', 0)} ({results.get('player1_win_rate', 0):.1f}%)\n"
+        stats_text += f"Player 2 wins: {results.get('player2_wins', 0)} ({results.get('player2_win_rate', 0):.1f}%)\n"
+        stats_text += f"Draws: {results.get('draws', 0)} ({results.get('draw_rate', 0):.1f}%)\n"
+        stats_text += f"Avg moves per game: {results.get('avg_moves', 0):.1f}\n"
+        stats_text += f"Total time: {results.get('total_time', 0):.2f} seconds"
+
+        self.batch_stats_label.setText(stats_text)
+        self.batch_status_label.setText("Batch games completed!")
+
+    def export_batch_results(self):
+        """Export batch results to file."""
+        if not self.batch_results:
+            self.batch_status_label.setText("No batch results to export")
+            return
+
+        from PyQt6.QtWidgets import QFileDialog
+        from json import dump
+
+        filename, _ = QFileDialog.getSaveFileName(
+            self, "Export Batch Results",
+            f"batch_results_{int(time.time())}.json",
+            "JSON Files (*.json);;All Files (*)"
+        )
+
+        if filename:
+            try:
+                with open(filename, 'w') as f:
+                    dump(self.batch_results, f, indent=2, default=str)
+                self.batch_status_label.setText(f"Results exported to {filename}")
+            except Exception as e:
+                self.batch_status_label.setText(f"Export failed: {e}")
+
+    def create_player_profiles_tab(self) -> QWidget:
+        """Create the player profiles configuration tab."""
+        widget = QWidget()
+        layout = QVBoxLayout(widget)
+
+        # Player 1 Profile
+        p1_group = QGroupBox("Player 1 Profile")
+        p1_layout = QFormLayout()
+
+        self.p1_profile_combo = QComboBox()
+        self.p1_profile_combo.setMinimumWidth(200)
+        p1_layout.addRow("Profile:", self.p1_profile_combo)
+
+        self.p1_select_profile_button = QPushButton("Select Profile")
+        self.p1_select_profile_button.clicked.connect(self.select_p1_profile)
+        p1_layout.addRow("", self.p1_select_profile_button)
+
+        self.p1_profile_info = QLabel("No profile selected")
+        self.p1_profile_info.setWordWrap(True)
+        p1_layout.addRow("Info:", self.p1_profile_info)
+
+        p1_group.setLayout(p1_layout)
+        layout.addWidget(p1_group)
+
+        # Player 2 Profile
+        p2_group = QGroupBox("Player 2 Profile")
+        p2_layout = QFormLayout()
+
+        self.p2_profile_combo = QComboBox()
+        self.p2_profile_combo.setMinimumWidth(200)
+        p2_layout.addRow("Profile:", self.p2_profile_combo)
+
+        self.p2_select_profile_button = QPushButton("Select Profile")
+        self.p2_select_profile_button.clicked.connect(self.select_p2_profile)
+        p2_layout.addRow("", self.p2_select_profile_button)
+
+        self.p2_profile_info = QLabel("No profile selected")
+        self.p2_profile_info.setWordWrap(True)
+        p2_layout.addRow("Info:", self.p2_profile_info)
+
+        p2_group.setLayout(p2_layout)
+        layout.addWidget(p2_group)
+
+        # Profile management buttons
+        management_group = QGroupBox("Profile Management")
+        management_layout = QVBoxLayout()
+
+        button_layout = QHBoxLayout()
+
+        self.new_profile_button = QPushButton("New Profile")
+        self.new_profile_button.clicked.connect(self.create_new_profile)
+        button_layout.addWidget(self.new_profile_button)
+
+        self.edit_profile_button = QPushButton("Edit Profile")
+        self.edit_profile_button.clicked.connect(self.edit_current_profile)
+        button_layout.addWidget(self.edit_profile_button)
+
+        self.manage_profiles_button = QPushButton("Manage All Profiles")
+        self.manage_profiles_button.clicked.connect(self.manage_profiles)
+        button_layout.addWidget(self.manage_profiles_button)
+
+        management_layout.addLayout(button_layout)
+        management_group.setLayout(management_layout)
+        layout.addWidget(management_group)
+
+        # Profile statistics
+        stats_group = QGroupBox("Profile Statistics")
+        stats_layout = QVBoxLayout()
+
+        self.profile_stats_label = QLabel("No profile statistics available")
+        self.profile_stats_label.setWordWrap(True)
+        stats_layout.addWidget(self.profile_stats_label)
+
+        self.refresh_stats_button = QPushButton("Refresh Statistics")
+        self.refresh_stats_button.clicked.connect(self.refresh_profile_stats)
+        stats_layout.addWidget(self.refresh_stats_button)
+
+        stats_group.setLayout(stats_layout)
+        layout.addWidget(stats_group)
+
+        # Load existing profiles
+        self.load_available_profiles()
+
+        # Store profile selections
+        self.p1_current_profile = None
+        self.p2_current_profile = None
+
+        layout.addStretch()
+        return widget
+
+    def load_available_profiles(self):
+        """Load available player profiles."""
+        try:
+            profile_manager = get_profile_manager()
+            profiles = profile_manager.get_all_profiles()
+            profile_names = [p.name for p in profiles]
+
+            # Update both combo boxes
+            current_p1 = self.p1_profile_combo.currentText() if self.p1_profile_combo.count() > 0 else ""
+            current_p2 = self.p2_profile_combo.currentText() if self.p2_profile_combo.count() > 0 else ""
+
+            self.p1_profile_combo.clear()
+            self.p2_profile_combo.clear()
+
+            self.p1_profile_combo.addItems(["No Profile"] + profile_names)
+            self.p2_profile_combo.addItems(["No Profile"] + profile_names)
+
+            # Restore selections
+            if current_p1:
+                index = self.p1_profile_combo.findText(current_p1)
+                if index >= 0:
+                    self.p1_profile_combo.setCurrentIndex(index)
+
+            if current_p2:
+                index = self.p2_profile_combo.findText(current_p2)
+                if index >= 0:
+                    self.p2_profile_combo.setCurrentIndex(index)
+
+        except Exception as e:
+            print(f"Error loading profiles: {e}")
+
+    def select_p1_profile(self):
+        """Select Player 1 profile."""
+        profile = select_player_profile(
+            current_profile=self.p1_current_profile.name if self.p1_current_profile else "",
+            parent=self
+        )
+        if profile:
+            self.set_p1_profile(profile)
+
+    def select_p2_profile(self):
+        """Select Player 2 profile."""
+        profile = select_player_profile(
+            current_profile=self.p2_current_profile.name if self.p2_current_profile else "",
+            parent=self
+        )
+        if profile:
+            self.set_p2_profile(profile)
+
+    def set_p1_profile(self, profile):
+        """Set Player 1 profile."""
+        self.p1_current_profile = profile
+        index = self.p1_profile_combo.findText(profile.name)
+        if index >= 0:
+            self.p1_profile_combo.setCurrentIndex(index)
+
+        # Update AI settings
+        self.p1_ai_enabled.setChecked(True)
+        self.p1_ai_type.setCurrentText(profile.ai_type)
+        self.p1_ai_depth.setValue(profile.ai_depth)
+
+        # Update info
+        info_text = f"Profile: {profile.name}\n"
+        info_text += f"AI: {profile.ai_type} (depth {profile.ai_depth})\n"
+        if profile.games_played > 0:
+            info_text += f"Stats: {profile.wins}-{profile.losses}-{profile.draws} "
+            info_text += f"({profile.win_rate:.1f}% win rate)"
+        else:
+            info_text += "Stats: No games played yet"
+
+        self.p1_profile_info.setText(info_text)
+
+        # Emit AI settings change
+        self.emit_ai_settings_changed()
+
+    def set_p2_profile(self, profile):
+        """Set Player 2 profile."""
+        self.p2_current_profile = profile
+        index = self.p2_profile_combo.findText(profile.name)
+        if index >= 0:
+            self.p2_profile_combo.setCurrentIndex(index)
+
+        # Update AI settings
+        self.p2_ai_enabled.setChecked(True)
+        self.p2_ai_type.setCurrentText(profile.ai_type)
+        self.p2_ai_depth.setValue(profile.ai_depth)
+
+        # Update info
+        info_text = f"Profile: {profile.name}\n"
+        info_text += f"AI: {profile.ai_type} (depth {profile.ai_depth})\n"
+        if profile.games_played > 0:
+            info_text += f"Stats: {profile.wins}-{profile.losses}-{profile.draws} "
+            info_text += f"({profile.win_rate:.1f}% win rate)"
+        else:
+            info_text += "Stats: No games played yet"
+
+        self.p2_profile_info.setText(info_text)
+
+        # Emit AI settings change
+        self.emit_ai_settings_changed()
+
+    def create_new_profile(self):
+        """Create a new player profile."""
+        profile = select_player_profile(parent=self)
+        if profile:
+            self.load_available_profiles()
+
+    def edit_current_profile(self):
+        """Edit the currently selected profile."""
+        # Determine which tab is active and edit that profile
+        current_widget = self.tab_widget.currentWidget()
+        if current_widget == self.profiles_tab:
+            # Edit the profile from the active player
+            if self.p1_profile_combo.hasFocus() or self.p1_profile_info.hasFocus():
+                if self.p1_current_profile:
+                    profile = select_player_profile(
+                        current_profile=self.p1_current_profile.name,
+                        parent=self
+                    )
+                    if profile:
+                        self.set_p1_profile(profile)
+            elif self.p2_current_profile:
+                profile = select_player_profile(
+                    current_profile=self.p2_current_profile.name,
+                    parent=self
+                )
+                if profile:
+                    self.set_p2_profile(profile)
+
+    def manage_profiles(self):
+        """Open profile management dialog."""
+        from .player_profiles import ProfileSelectorDialog
+        profile_manager = get_profile_manager()
+        dialog = ProfileSelectorDialog(profile_manager, parent=self)
+        dialog.exec()
+        self.load_available_profiles()
+
+    def refresh_profile_stats(self):
+        """Refresh profile statistics display."""
+        stats_text = "Available Profiles:\n\n"
+        try:
+            profile_manager = get_profile_manager()
+            profiles = profile_manager.get_all_profiles()
+
+            if not profiles:
+                stats_text = "No profiles available."
+            else:
+                for profile in profiles[:10]:  # Show top 10
+                    stats_text += f"{profile.name}:\n"
+                    stats_text += f"  AI: {profile.ai_type} (depth {profile.ai_depth})\n"
+                    if profile.games_played > 0:
+                        stats_text += f"  Record: {profile.wins}-{profile.losses}-{profile.draws} "
+                        stats_text += f"({profile.win_rate:.1f}%)\n"
+                    else:
+                        stats_text += f"  Record: No games\n"
+                    stats_text += "\n"
+
+                if len(profiles) > 10:
+                    stats_text += f"... and {len(profiles) - 10} more profiles"
+
+        except Exception as e:
+            stats_text = f"Error loading profile statistics: {e}"
+
+        self.profile_stats_label.setText(stats_text)
+
+    def emit_ai_settings_changed(self):
+        """Emit AI settings change signal."""
+        settings = {
+            'player1': {
+                'enabled': self.p1_ai_enabled.isChecked(),
+                'type': self.p1_ai_type.currentText(),
+                'depth': self.p1_ai_depth.value(),
+                'profile': self.p1_current_profile.name if self.p1_current_profile else None
+            },
+            'player2': {
+                'enabled': self.p2_ai_enabled.isChecked(),
+                'type': self.p2_ai_type.currentText(),
+                'depth': self.p2_ai_depth.value(),
+                'profile': self.p2_current_profile.name if self.p2_current_profile else None
+            }
+        }
+        self.ai_settings_changed.emit(settings)
+
+    def update_profile_statistics(self, player1_won: bool, player2_won: bool, is_draw: bool):
+        """Update profile statistics after a game."""
+        if self.p1_current_profile:
+            update_profile_stats(
+                self.p1_current_profile.name,
+                won=player1_won,
+                lost=player2_won,
+                draw=is_draw
+            )
+        if self.p2_current_profile:
+            update_profile_stats(
+                self.p2_current_profile.name,
+                won=player2_won,
+                lost=player1_won,
+                draw=is_draw
+            )
+        # Refresh display
+        self.refresh_profile_stats()

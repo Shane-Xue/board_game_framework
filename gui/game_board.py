@@ -3,8 +3,10 @@ Game board widget for displaying the game state.
 """
 
 from typing import Optional, List, Tuple, Dict, Any
+import math
 from PyQt6.QtWidgets import QWidget, QVBoxLayout, QHBoxLayout, QLabel
-from PyQt6.QtCore import Qt, pyqtSignal, QPoint, QRectF, QTimer
+from PyQt6.QtCore import Qt, pyqtSignal, QPoint, QRectF, QTimer, QPointF
+from PyQt6.QtGui import QPolygonF
 from PyQt6.QtGui import QPainter, QBrush, QPen, QColor, QFont, QMouseEvent, QWheelEvent
 
 from core.game_base import GameBase, Player, Move, Position
@@ -397,6 +399,127 @@ class GameBoard(QWidget):
                     painter.setBrush(QBrush(self.colors['player1']))
                     painter.setPen(QPen(self.colors['player1_border'], 1))
                     GraphicsUtils.draw_circular_piece(painter, center, piece_radius, filled=True)
+
+    def draw_chinese_chess_pieces(self, painter: QPainter, board_rep):
+        """Draw Chinese Chess pieces with Chinese characters."""
+        from games.chinese_chess_game import ChineseChessGame
+
+        piece_radius = self.cell_size // 3
+
+        # Chinese characters for pieces
+        piece_chars = {
+            ChineseChessGame.GENERAL: '将',
+            ChineseChessGame.ADVISOR: '士',
+            ChineseChessGame.ELEPHANT: '象',
+            ChineseChessGame.HORSE: '马',
+            ChineseChessGame.CHARIOT: '车',
+            ChineseChessGame.CANNON: '炮',
+            ChineseChessGame.SOLDIER: '兵',
+            -ChineseChessGame.GENERAL: '帅',
+            -ChineseChessGame.ADVISOR: '仕',
+            -ChineseChessGame.ELEPHANT: '相',
+            -ChineseChessGame.HORSE: '馬',
+            -ChineseChessGame.CHARIOT: '車',
+            -ChineseChessGame.CANNON: '砲',
+            -ChineseChessGame.SOLDIER: '卒'
+        }
+
+        for row in range(self.game.board_size[0]):
+            for col in range(self.game.board_size[1]):
+                piece_value = board_rep[row, col]
+                if piece_value == ChineseChessGame.EMPTY:
+                    continue
+
+                center = self.position_to_point(Position(row, col))
+
+                # Set colors based on player
+                if piece_value > 0:  # Player 1 (red)
+                    painter.setBrush(QBrush(self.colors['player1']))
+                    painter.setPen(QPen(self.colors['player1_border'], 2))
+                else:  # Player 2 (black)
+                    painter.setBrush(QBrush(self.colors['player2']))
+                    painter.setPen(QPen(self.colors['player2_border'], 2))
+
+                # Draw circular piece
+                GraphicsUtils.draw_circular_piece(painter, center, piece_radius, filled=True)
+
+                # Draw Chinese character
+                char = piece_chars.get(piece_value, '?')
+                painter.setPen(QPen(Qt.GlobalColor.white if piece_value > 0 else Qt.GlobalColor.white, 1))
+                font = painter.font()
+                font.setBold(True)
+                font.setPixelSize(piece_radius)
+                painter.setFont(font)
+
+                # Draw character in center
+                text_rect = painter.boundingRect(center.x() - piece_radius, center.y() - piece_radius,
+                                               piece_radius * 2, piece_radius * 2,
+                                               Qt.AlignmentFlag.AlignCenter, char)
+                painter.drawText(text_rect, Qt.AlignmentFlag.AlignCenter, char)
+
+    def draw_chushogi_pieces(self, painter: QPainter, board_rep):
+        """Draw Chu Shogi pieces with Japanese characters."""
+        from games.chushogi_game import ChuShogiGame
+
+        piece_radius = self.cell_size // 3
+
+        # Japanese characters for pieces (simplified)
+        piece_chars = {
+            ChuShogiGame.KING: '王',
+            ChuShogiGame.GENERAL: '将',
+            ChuShogiGame.CHARIOT: '車',
+            ChuShogiGame.HORSE: '馬',
+            ChuShogiGame.ELEPHANT: '象',
+            ChuShogiGame.ADVVISOR: '士',
+            ChuShogiGame.SOLDIER: '兵',
+            # Add more piece types as needed for Chu Shogi
+            -ChuShogiGame.KING: '玉',
+            -ChuShogiGame.GENERAL: '帥',
+            -ChuShogiGame.CHARIOT: '飛',
+            -ChuShogiGame.HORSE: '马',
+            -ChuShogiGame.ELEPHANT: '相',
+            -ChuShogiGame.ADVVISOR: '仕',
+            -ChuShogiGame.SOLDIER: '卒'
+        }
+
+        for row in range(self.game.board_size[0]):
+            for col in range(self.game.board_size[1]):
+                piece_value = board_rep[row, col]
+                if piece_value == ChuShogiGame.EMPTY:
+                    continue
+
+                center = self.position_to_point(Position(row, col))
+
+                # Set colors based on player
+                if piece_value > 0:  # Player 1
+                    painter.setBrush(QBrush(self.colors['player1']))
+                    painter.setPen(QPen(self.colors['player1_border'], 2))
+                else:  # Player 2
+                    painter.setBrush(QBrush(self.colors['player2']))
+                    painter.setPen(QPen(self.colors['player2_border'], 2))
+
+                # Draw piece (pentagonal shape for Chu Shogi)
+                points = []
+                for i in range(5):
+                    angle = i * 72 - 90  # Start from top
+                    x = center.x() + piece_radius * 0.8 * math.cos(math.radians(angle))
+                    y = center.y() + piece_radius * 0.8 * math.sin(math.radians(angle))
+                    points.append(QPointF(x, y))
+                painter.drawPolygon(QPolygonF(points))
+
+                # Draw Japanese character
+                char = piece_chars.get(piece_value, '?')
+                painter.setPen(QPen(Qt.GlobalColor.white, 1))
+                font = painter.font()
+                font.setBold(True)
+                font.setPixelSize(int(piece_radius * 0.7))
+                painter.setFont(font)
+
+                # Draw character in center
+                text_rect = painter.boundingRect(center.x() - piece_radius, center.y() - piece_radius,
+                                               piece_radius * 2, piece_radius * 2,
+                                               Qt.AlignmentFlag.AlignCenter, char)
+                painter.drawText(text_rect, Qt.AlignmentFlag.AlignCenter, char)
 
     def draw_generic_pieces(self, painter: QPainter, board_rep):
         """Draw generic pieces for unknown game types."""

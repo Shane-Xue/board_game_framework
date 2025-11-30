@@ -1,0 +1,139 @@
+{
+  "Random": {
+    "id": "Random",
+    "name": "Random",
+    "description": "Simple AI that makes random valid moves",
+    "requires_depth": false,
+    "default_depth": 1,
+    "min_depth": 1,
+    "max_depth": 1,
+    "requires_model": false,
+    "default_model_path": "",
+    "requires_gpu": false,
+    "supported_games": [
+      "Amazon",
+      "Gomoku"
+    ],
+    "import_path": "ai.random_ai",
+    "class_name": "RandomAI",
+    "parameters": {},
+    "available": true,
+    "error_message": null
+  },
+  "Minimax": {
+    "id": "Minimax",
+    "name": "Minimax",
+    "description": "Classic minimax algorithm with alpha-beta pruning",
+    "requires_depth": true,
+    "default_depth": 3,
+    "min_depth": 1,
+    "max_depth": 6,
+    "requires_model": false,
+    "default_model_path": "",
+    "requires_gpu": false,
+    "supported_games": [
+      "Amazon",
+      "Gomoku"
+    ],
+    "import_path": "ai.minimax_ai",
+    "class_name": "MinimaxAI",
+    "parameters": {},
+    "available": true,
+    "error_message": null
+  },
+  "Advanced Minimax": {
+    "id": "Advanced Minimax",
+    "name": "Advanced Minimax",
+    "description": "Enhanced minimax with improved evaluation and pruning",
+    "requires_depth": true,
+    "default_depth": 4,
+    "min_depth": 2,
+    "max_depth": 6,
+    "requires_model": false,
+    "default_model_path": "",
+    "requires_gpu": false,
+    "supported_games": [
+      "Amazon",
+      "Gomoku"
+    ],
+    "import_path": "ai.advanced_minimax_ai",
+    "class_name": "AdvancedMinimaxAI",
+    "parameters": {},
+    "available": false,
+    "error_message": "Requires ai.advanced_minimax_ai module"
+  },
+  "MCTS": {
+    "id": "MCTS",
+    "name": "MCTS",
+    "description": "Monte Carlo Tree Search with UCB1 selection",
+    "requires_depth": false,
+    "default_depth": 1,
+    "min_depth": 1,
+    "max_depth": 1,
+    "requires_model": false,
+    "default_model_path": "",
+    "requires_gpu": false,
+    "supported_games": [
+      "Amazon",
+      "Gomoku"
+    ],
+    "import_path": "ai.mcts_ai",
+    "class_name": "MCTSAI",
+    "parameters": {
+      "simulations": 1000,
+      "time_limit": 5.0,
+      "exploration_constant": 1.41
+    },
+    "available": false,
+    "error_message": "Requires ai.mcts_ai module"
+  },
+  "Neural Network": {
+    "id": "Neural Network",
+    "name": "Neural Network",
+    "description": "Deep neural network based AI using trained models",
+    "requires_depth": false,
+    "default_depth": 1,
+    "min_depth": 1,
+    "max_depth": 1,
+    "requires_model": true,
+    "default_model_path": "models/latest_model.pt",
+    "requires_gpu": false,
+    "supported_games": [
+      "Amazon",
+      "Gomoku"
+    ],
+    "import_path": "ai.neural_network_ai",
+    "class_name": "NeuralNetworkAI",
+    "parameters": {
+      "device": "auto",
+      "model_path": "models/latest_model.pt",
+      "batch_size": 32
+    },
+    "available": false,
+    "error_message": "Requires ai.neural_network_ai module and PyTorch"
+  },
+  "Unified AI": {
+    "id": "Unified AI",
+    "name": "Unified AI",
+    "description": "Adaptive AI that combines multiple strategies",
+    "requires_depth": false,
+    "default_depth": 3,
+    "min_depth": 1,
+    "max_depth": 6,
+    "requires_model": false,
+    "default_model_path": "",
+    "requires_gpu": false,
+    "supported_games": [
+      "Amazon",
+      "Gomoku"
+    ],
+    "import_path": "ai.unified_ai",
+    "class_name": "UnifiedAI",
+    "parameters": {
+      "strategy": "adaptive",
+      "learning_rate": 0.01
+    },
+    "available": false,
+    "error_message": "Requires ai.unified_ai module"
+  }
+}

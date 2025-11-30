@@ -20,9 +20,67 @@ from core.game_engine import GameEngine
 from core.game_base import Player, GameBase
 from .game_widget import GameWidget
 from .control_panel import ControlPanel
-from ai.minimax_ai import MinimaxAI
-from ai.random_ai import RandomAI
 from audio.music_manager import MusicManager
+
+
+class BatchWorker(QObject):
+    """Worker for running batch games in a separate thread."""
+
+    progress_updated = pyqtSignal(dict)
+    batch_completed = pyqtSignal(dict)
+
+    def __init__(self, batch_runner, num_games, ai1_type, ai2_type,
+                 ai1_depth, ai2_depth, side_switch):
+        super().__init__()
+        self.batch_runner = batch_runner
+        self.num_games = num_games
+        self.ai1_type = ai1_type
+        self.ai2_type = ai2_type
+        self.ai1_depth = ai1_depth
+        self.ai2_depth = ai2_depth
+        self.side_switch = side_switch
+
+    def run(self):
+        """Run the batch games."""
+        try:
+            def progress_callback(stats):
+                progress_data = {
+                    'games_completed': stats.get('games_completed', 0),
+                    'total_games': self.num_games,
+                    'completion_rate': (stats.get('games_completed', 0) / self.num_games) * 100,
+                    'elapsed_time': stats.get('elapsed_time', 0)
+                }
+                self.progress_updated.emit(progress_data)
+                return True  # Continue batch
+
+            # Run batch games
+            results = self.batch_runner.run_batch(
+                num_games=self.num_games,
+                ai1_type=self.ai1_type,
+                ai2_type=self.ai2_type,
+                ai1_depth=self.ai1_depth,
+                ai2_depth=self.ai2_depth,
+                side_switch=self.side_switch,
+                progress_callback=progress_callback
+            )
+
+            self.batch_completed.emit(results)
+
+        except Exception as e:
+            error_results = {
+                'error': str(e),
+                'total_games': 0,
+                'player1_wins': 0,
+                'player2_wins': 0,
+                'draws': 0,
+                'player1_win_rate': 0,
+                'player2_win_rate': 0,
+                'draw_rate': 0,
+                'avg_moves': 0,
+                'total_time': 0,
+                'games_per_second': 0
+            }
+            self.batch_completed.emit(error_results)
 
 
 class NewGameDialog(QDialog):
@@ -366,6 +424,17 @@ class TrainingDialog(QDialog):
 
     def training_finished(self):
         """Handle training completion."""
+        # Clean up thread properly
+        if self.training_thread and self.training_thread.isRunning():
+            self.training_thread.quit()
+            self.training_thread.wait(3000)  # Wait up to 3 seconds for thread to finish
+            if self.training_thread.isRunning():
+                self.training_thread.terminate()
+                self.training_thread.wait(1000)  # Final force kill wait
+
+        self.training_thread = None
+        self.training_worker = None
+
         self.start_button.setEnabled(True)
         self.stop_button.setEnabled(False)
         self.status_label.setText("Training completed!")
@@ -484,39 +553,14 @@ class MainWindow(QMainWindow):
         self.show_welcome_message()
 
     @staticmethod
-    def get_available_ai_types() -> list:
-        """Get all available AI types that can be instantiated."""
-        ai_types = []
-
-        # Basic AIs
-        ai_types.extend(["Random", "Minimax"])
-
-        # Check for advanced AIs
+    def get_available_ai_types() -> list[str]:
+        """Get list of available AI types from AI configuration."""
         try:
-            from ai.advanced_minimax_ai import AdvancedMinimaxAI
-            ai_types.append("Advanced Minimax")
-        except ImportError:
-            pass
-
-        try:
-            from ai.mcts_ai import MCTSAI
-            ai_types.append("MCTS")
-        except ImportError:
-            pass
-
-        try:
-            from ai.neural_network_ai import NeuralNetworkAI
-            ai_types.append("Neural Network")
-        except ImportError:
-            pass
-
-        try:
-            from ai.unified_ai import UnifiedAI
-            ai_types.append("Unified AI")
-        except ImportError:
-            pass
-
-        return sorted(ai_types)
+            from ai.ai_config import get_available_ai_types
+            return get_available_ai_types()
+        except Exception as e:
+            print(f"Error getting available AI types: {e}")
+            return ["Random"]  # Fallback to Random AI
 
     def setup_ui(self):
         """Setup the main UI components."""
@@ -540,6 +584,8 @@ class MainWindow(QMainWindow):
         self.control_panel.undo_move_requested.connect(self.undo_move)
         self.control_panel.music_toggled.connect(self.toggle_music)
         self.control_panel.ai_settings_changed.connect(self.update_ai_settings)
+        self.control_panel.batch_games_requested.connect(self.start_batch_games)
+        self.control_panel.batch_games_stop_requested.connect(self.stop_batch_games)
 
         splitter.addWidget(self.control_panel)
 
@@ -676,71 +722,108 @@ class MainWindow(QMainWindow):
         self.game_engine.unregister_ai(Player.PLAYER1)
         self.game_engine.unregister_ai(Player.PLAYER2)
 
-        # Setup Player 1 AI
-        if not settings['player1_human']:
+        # Setup Player 1 AI - check both dialog settings and control panel
+        player1_is_human = settings.get('player1_human', True)
+        if not player1_is_human:
             ai = self.create_ai(Player.PLAYER1, settings['player1_ai_type'],
                              settings['player1_ai_depth'], "P1")
             if ai:
                 self.game_engine.register_ai(Player.PLAYER1, ai)
                 print(f"[MainWindow] Created AI for Player 1: {ai.name}")
 
-        # Setup Player 2 AI
-        if not settings['player2_human']:
+        # Setup Player 2 AI - check both dialog settings and control panel
+        player2_is_human = settings.get('player2_human', True)
+        if not player2_is_human:
             ai = self.create_ai(Player.PLAYER2, settings['player2_ai_type'],
                              settings['player2_ai_depth'], "P2")
             if ai:
                 self.game_engine.register_ai(Player.PLAYER2, ai)
                 print(f"[MainWindow] Created AI for Player 2: {ai.name}")
 
+        # Sync control panel with current game settings
+        self._sync_control_panel_with_game_settings(settings)
+
+    def _sync_control_panel_with_game_settings(self, settings: Dict[str, Any]):
+        """Sync control panel AI settings with game settings."""
+        if hasattr(self, 'control_panel'):
+            # Update Player 1 settings in control panel
+            self.control_panel.p1_ai_enabled.setChecked(not settings.get('player1_human', True))
+            if 'player1_ai_type' in settings:
+                self.control_panel.p1_ai_type.setCurrentText(settings['player1_ai_type'])
+            if 'player1_ai_depth' in settings:
+                self.control_panel.p1_ai_depth.setValue(settings['player1_ai_depth'])
+
+            # Update Player 2 settings in control panel
+            self.control_panel.p2_ai_enabled.setChecked(not settings.get('player2_human', True))
+            if 'player2_ai_type' in settings:
+                self.control_panel.p2_ai_type.setCurrentText(settings['player2_ai_type'])
+            if 'player2_ai_depth' in settings:
+                self.control_panel.p2_ai_depth.setValue(settings['player2_ai_depth'])
+
     def create_ai(self, player: Player, ai_type: str, depth: int, suffix: str):
-        """Create an AI instance based on type."""
-        try:
-            if ai_type == "Random":
-                from ai.random_ai import RandomAI
-                return RandomAI(player, f"Random_{suffix}")
+        """Create an AI instance using the unified AI configuration system."""
+        from ai.ai_config import create_ai
 
-            elif ai_type == "Minimax":
-                from ai.minimax_ai import MinimaxAI
-                return MinimaxAI(player, depth, f"Minimax_{suffix}")
+        # Create a proper instance name instead of passing as parameters
+        instance_name = f"{ai_type}_{suffix}"
 
-            elif ai_type == "Advanced Minimax":
-                from ai.advanced_minimax_ai import AdvancedMinimaxAI
-                return AdvancedMinimaxAI(player, depth, f"AdvMinimax_{suffix}")
+        # The create_ai function expects: (ai_name, player, depth, parameters)
+        # We don't need to pass name as parameter since it's generated internally
+        ai_instance = create_ai(ai_type, player, depth)
 
-            elif ai_type == "MCTS":
-                from ai.mcts_ai import MCTSAI
-                return MCTSAI(player, f"MCTS_{suffix}", simulations=1000, time_limit=5.0)
+        if ai_instance:
+            print(f"[MainWindow] Created AI for Player {player}: {ai_type} -> {ai_instance.name}")
+        else:
+            print(f"[MainWindow] Failed to create AI {ai_type} for Player {player}")
+        return ai_instance
 
-            elif ai_type == "Neural Network":
-                from ai.neural_network_ai import NeuralNetworkAI
-                from pathlib import Path
-                import torch
+    def update_ai_settings(self, settings):
+        """Update AI settings using unified AI configuration system."""
+        if not self.game_engine:
+            return
 
-                model_dir = Path("models")
-                model_path = model_dir / "latest_model.pt"
+        print(f"[MainWindow] Updating AI settings: {settings}")
 
-                device = 'cuda' if torch.cuda.is_available() else 'cpu'
-                return NeuralNetworkAI(
-                    player=player,
-                    model_path=str(model_path) if model_path.exists() else None,
-                    device=device,
-                    name=f"Neural_{suffix}"
-                )
+        # Clear existing AIs first
+        self.game_engine.unregister_ai(Player.PLAYER1)
+        self.game_engine.unregister_ai(Player.PLAYER2)
 
-            elif ai_type == "Unified AI":
-                from ai.unified_ai import UnifiedAI
-                return UnifiedAI(player, f"Unified_{suffix}", strategy="adaptive")
+        # Apply AI settings for player 1
+        if settings.get('player1', {}).get('enabled', False):
+            if 'type' in settings['player1']:
+                ai_type = settings['player1']['type']
+                depth = settings['player1'].get('depth', 3)
 
-            else:
-                # Fallback to Minimax
-                from ai.minimax_ai import MinimaxAI
-                return MinimaxAI(player, depth, f"DefaultMinimax_{suffix}")
+                ai = self.create_ai(Player.PLAYER1, ai_type, depth, 'P1')
+                if ai:
+                    self.game_engine.register_ai(Player.PLAYER1, ai)
+                    print(f"[Main Window] Player 1 AI enabled: {ai.name}")
+        else:
+            print(f"[Main Window] Player 1 AI disabled")
 
-        except Exception as e:
-            print(f"[MainWindow] Failed to create AI {ai_type} for Player {player}: {e}")
-            # Fallback to Random AI
-            from ai.random_ai import RandomAI
-            return RandomAI(player, f"Fallback_{suffix}")
+        # Apply AI settings for player 2
+        if settings.get('player2', {}).get('enabled', False):
+            if 'type' in settings['player2']:
+                ai_type = settings['player2']['type']
+                depth = settings['player2'].get('depth', 3)
+
+                ai = self.create_ai(Player.PLAYER2, ai_type, depth, 'P2')
+                if ai:
+                    self.game_engine.register_ai(Player.PLAYER2, ai)
+                    print(f"[Main Window] Player 2 AI enabled: {ai.name}")
+        else:
+            print(f"[Main Window] Player 2 AI disabled")
+
+        # Update control panel display
+        if hasattr(self, 'control_panel'):
+            self.control_panel.update_ai_display(settings)
+
+        # Trigger AI move if current player is now AI
+        if self.game_engine:
+            current_player = self.game_engine.get_current_player()
+            if current_player in self.game_engine.ai_players:
+                print(f"[MainWindow] Current player {current_player} is AI, triggering move")
+                QTimer.singleShot(500, self._trigger_ai_move_for_current_player)
 
     def _trigger_ai_move_for_current_player(self):
         """Safely trigger AI move for current player."""
@@ -775,7 +858,17 @@ class MainWindow(QMainWindow):
             else:
                 winner_text = "Game is a draw!"
 
+            # Use QTimer to show message box asynchronously to avoid deadlock
+            QTimer.singleShot(100, lambda: self._show_game_over_message(winner_text))
+
+    def _show_game_over_message(self, winner_text: str):
+        """Show game over message safely."""
+        try:
             QMessageBox.information(self, "Game Over", winner_text)
+        except Exception as e:
+            print(f"Error showing game over message: {e}")
+            # Fallback to status bar
+            self.status_label.setText(f"Game Over: {winner_text}")
 
     def reset_game(self):
         """Reset the current game."""
@@ -822,148 +915,252 @@ class MainWindow(QMainWindow):
         else:
             self.music_manager.stop_music()
 
-    def update_ai_settings(self, settings):
-        """Update AI settings."""
-        if not self.game_engine:
-            return
+    def start_batch_games(self, config):
+        """Start batch games with the given configuration."""
+        try:
+            # Import BatchGameRunner
+            from ai.batch_runner import BatchGameRunner
+            from core.game_factory import GameFactory
 
-        # Apply AI settings for player 1
-        if settings.get('player1', {}).get('enabled', False):
-            if 'type' in settings['player1']:
-                ai_type = settings['player1']['type']
+            # Get game class
+            available_games = GameFactory.get_available_games()
+            if config['game_type'] not in available_games:
+                raise ValueError(f"Game '{config['game_type']}' not available. Available games: {available_games}")
 
-                if ai_type == 'Neural Network':
-                    try:
-                        from ai.neural_network_ai import NeuralNetworkAI
-                        from pathlib import Path
-                        import torch
-                        model_dir = Path("models")
-                        model_path = model_dir / "latest_model.pt"
+            # Access the game class directly from the factory's internal registry
+            game_class = GameFactory._games[config['game_type']]
 
-                        ai = NeuralNetworkAI(
-                            player=Player.PLAYER1,
-                            model_path=str(model_path) if model_path.exists() else None,
-                            device='cuda' if torch.cuda.is_available() else 'cpu',
-                            name="NeuralAI_P1"
-                        )
-                        print(f"[Main Window] Created Neural Network AI for Player 1: {ai.get_stats()}")
-                    except Exception as e:
-                        print(f"[Main Window] Failed to create Neural Network AI: {e}")
-                        # Fallback to Minimax AI
-                        from ai.minimax_ai import MinimaxAI
-                        ai = MinimaxAI(
-                            Player.PLAYER1,
-                            depth=settings['player1'].get('depth', 3),
-                            name="MinimaxAI_P1_Fallback"
-                        )
-                else:
-                    # Fallback to Minimax AI
-                    from ai.minimax_ai import MinimaxAI
-                    ai = MinimaxAI(
-                        Player.PLAYER1,
-                        depth=settings['player1'].get('depth', 3),
-                        name="MinimaxAI_P1"
-                    )
+            # Create batch runner
+            self.batch_runner = BatchGameRunner(
+                game_class=game_class,
+                output_dir=config['output_dir'],
+                concurrent_games=config['concurrent_games']
+            )
 
-                self.game_engine.register_ai(Player.PLAYER1, ai)
-                print(f"[Main Window] Player 1 AI updated: {ai.name}")
+            # Start batch games in a thread
+            from PyQt6.QtCore import QThread
+            self.batch_thread = QThread()
+            self.batch_worker = BatchWorker(
+                self.batch_runner,
+                config['num_games'],
+                config['ai1_type'],
+                config['ai2_type'],
+                config['ai1_depth'],
+                config['ai2_depth'],
+                config['side_switch']
+            )
+            self.batch_worker.moveToThread(self.batch_thread)
 
-        # Apply AI settings for player 2
-        if settings.get('player2', {}).get('enabled', False):
-            if 'type' in settings['player2']:
-                ai_type = settings['player2']['type']
+            # Connect signals
+            self.batch_worker.progress_updated.connect(
+                lambda data: self.control_panel.update_batch_progress(data)
+            )
+            self.batch_worker.batch_completed.connect(
+                lambda results: self.control_panel.batch_games_completed(results)
+            )
+            self.batch_thread.started.connect(self.batch_worker.run)
 
-                if ai_type == 'Neural Network':
-                    try:
-                        from ai.neural_network_ai import NeuralNetworkAI
-                        from pathlib import Path
-                        import torch
-                        model_dir = Path("models")
-                        model_path = model_dir / "latest_model.pt"
+            # Update status
+            self.status_label.setText(f"Starting {config['num_games']} batch games...")
+            self.show_welcome_message()
 
-                        ai = NeuralNetworkAI(
-                            player=Player.PLAYER2,
-                            model_path=str(model_path) if model_path.exists() else None,
-                            device='cuda' if torch.cuda.is_available() else 'cpu',
-                            name="NeuralAI_P2"
-                        )
-                        print(f"[Main Window] Created Neural Network AI for Player 2: {ai.get_stats()}")
-                    except Exception as e:
-                        print(f"[Main Window] Failed to create Neural Network AI: {e}")
-                        # Fallback to Minimax AI
-                        from ai.minimax_ai import MinimaxAI
-                        ai = MinimaxAI(
-                            Player.PLAYER2,
-                            depth=settings['player2'].get('depth', 3),
-                            name="MinimaxAI_P2_Fallback"
-                        )
-                else:
-                    # Fallback to Minimax AI
-                    from ai.minimax_ai import MinimaxAI
-                    ai = MinimaxAI(
-                        Player.PLAYER2,
-                        depth=settings['player2'].get('depth', 3),
-                        name="MinimaxAI_P2"
-                    )
+            # Start thread
+            self.batch_thread.start()
 
-                self.game_engine.register_ai(Player.PLAYER2, ai)
-                print(f"[Main Window] Player 2 AI updated: {ai.name}")
+        except Exception as e:
+            QMessageBox.critical(self, "Error", f"Failed to start batch games: {e}")
+            print(f"Error starting batch games: {e}")
+            import traceback
+            traceback.print_exc()
 
-        # Update control panel display
-        if hasattr(self, 'control_panel'):
-            self.control_panel.update_ai_display(settings)
+    def stop_batch_games(self):
+        """Stop currently running batch games."""
+        if hasattr(self, 'batch_runner') and self.batch_runner:
+            self.batch_runner.stop_batch()
+        if hasattr(self, 'batch_thread') and self.batch_thread:
+            self.batch_thread.quit()
+            self.batch_thread.wait(3000)  # Wait up to 3 seconds
+            if self.batch_thread.isRunning():
+                self.batch_thread.terminate()
+                self.batch_thread.wait(1000)
+
+        self.status_label.setText("Batch games stopped")
 
     def show_training_dialog(self):
-        """Show the training dialog."""
-        dialog = TrainingDialog(self)
-        dialog.exec()
+        """Show training dialog for AI training."""
+        try:
+            from PyQt6.QtWidgets import QDialog, QVBoxLayout, QLabel, QPushButton, QMessageBox
+            from PyQt6.QtCore import Qt
+
+            dialog = QDialog(self)
+            dialog.setWindowTitle("Training Mode")
+            dialog.setModal(True)
+            dialog.resize(400, 200)
+
+            layout = QVBoxLayout(dialog)
+
+            # Add information label
+            info_label = QLabel("AI Training Mode")
+            info_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            info_label.setStyleSheet("font-size: 16px; font-weight: bold; margin: 10px;")
+            layout.addWidget(info_label)
+
+            description = QLabel(
+                "Training mode allows you to train neural network AIs\n"
+                "by playing games and analyzing the results.\n\n"
+                "This feature is currently under development."
+            )
+            description.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            layout.addWidget(description)
+
+            # Add close button
+            close_button = QPushButton("Close")
+            close_button.clicked.connect(dialog.accept)
+            layout.addWidget(close_button)
+
+            # Show dialog
+            dialog.exec()
+
+        except Exception as e:
+            QMessageBox.critical(self, "Error", f"Failed to show training dialog: {e}")
+            print(f"Error showing training dialog: {e}")
+            import traceback
+            traceback.print_exc()
 
     def show_about_dialog(self):
-        """Show the about dialog."""
-        QMessageBox.about(self, "About Board Game Framework",
-                         "Board Game Framework v1.0\n\n"
-                         "A portable, multithreaded board game framework with AI support.\n\n"
-                         "Features:\n"
-                         "• Multiple game implementations\n"
-                         "• Advanced AI with minimax and alpha-beta pruning\n"
-                         "• Self-play training\n"
-                         "• Cross-platform GUI\n"
-                         "• Background music\n\n"
-                         "Created with PyQt6 and Python.")
+        """Show about dialog."""
+        try:
+            from PyQt6.QtWidgets import QDialog, QVBoxLayout, QLabel, QPushButton
+            from PyQt6.QtCore import Qt
+
+            dialog = QDialog(self)
+            dialog.setWindowTitle("About Board Game Framework")
+            dialog.setModal(True)
+            dialog.resize(500, 300)
+
+            layout = QVBoxLayout(dialog)
+
+            # Add title
+            title_label = QLabel("Board Game Framework")
+            title_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            title_label.setStyleSheet("font-size: 18px; font-weight: bold; margin: 10px;")
+            layout.addWidget(title_label)
+
+            # Add description
+            description = QLabel(
+                "A comprehensive board game framework with AI support\n\n"
+                "Features:\n"
+                "• Multiple game types (Amazon, Gomoku)\n"
+                "• Various AI algorithms (Random, Minimax, MCTS, Neural Networks)\n"
+                "• GUI and command-line interfaces\n"
+                "• Batch game testing\n"
+                "• Player profile management\n"
+                "• Statistics tracking\n\n"
+                "Version: 1.0\n"
+                "Created with Claude Code"
+            )
+            description.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            layout.addWidget(description)
+
+            # Add close button
+            close_button = QPushButton("Close")
+            close_button.clicked.connect(dialog.accept)
+            layout.addWidget(close_button)
+
+            # Show dialog
+            dialog.exec()
+
+        except Exception as e:
+            print(f"Error showing about dialog: {e}")
+            import traceback
+            traceback.print_exc()
 
     def show_rules_dialog(self):
-        """Show game rules dialog."""
-        if self.current_game:
-            game_type = type(self.current_game).__name__
-            rules_text = ""
+        """Show rules dialog for the current game."""
+        try:
+            from PyQt6.QtWidgets import QDialog, QVBoxLayout, QLabel, QPushButton, QTabWidget
+            from PyQt6.QtCore import Qt
 
-            if "Amazon" in game_type:
-                rules_text = """Amazon's Game Rules:
+            dialog = QDialog(self)
+            dialog.setWindowTitle("Game Rules")
+            dialog.setModal(True)
+            dialog.resize(600, 400)
 
-1. Each player has 4 amazons that move like chess queens
-2. On each turn:
-   - Move one amazon to any reachable square
-   - Shoot an arrow to block a square
-3. Amazons cannot move through or land on blocked squares or arrows
-4. The last player to make a valid move wins
+            layout = QVBoxLayout(dialog)
 
-Strategy tip: Control territory while limiting your opponent's mobility!"""
-            elif "Gomoku" in game_type:
-                rules_text = """Gomoku (Five in a Row) Rules:
+            # Add title
+            title_label = QLabel("Game Rules")
+            title_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            title_label.setStyleSheet("font-size: 18px; font-weight: bold; margin: 10px;")
+            layout.addWidget(title_label)
 
-1. Players take turns placing stones on the board
-2. First player to get exactly 5 stones in a row wins
-3. Winning lines can be horizontal, vertical, or diagonal
-4. If the board fills up with no winner, the game is a draw
+            # Create tab widget for different games
+            tab_widget = QTabWidget()
 
-Strategy tip: Balance offense and defense - watch for your opponent's threats!"""
+            # Amazon Rules
+            amazon_tab = QDialog()
+            amazon_layout = QVBoxLayout(amazon_tab)
+            amazon_rules = QLabel(
+                "Amazon Rules:\n\n"
+                "• Amazon is played on a 10x10 board\n"
+                "• Each player has 4 Amazon pieces (queens)\n"
+                "• Players alternate moving one Amazon and shooting an arrow\n"
+                "• Amazons move like chess queens (any distance horizontally, vertically, or diagonally)\n"
+                "• After moving, the Amazon shoots an arrow to any reachable square\n"
+                "• The arrow blocks that square for the rest of the game\n"
+                "• Arrows cannot be shot over other pieces or blocked squares\n"
+                "• A player who cannot move loses\n\n"
+                "Strategy Tips:\n"
+                "• Control territory by blocking off areas\n"
+                "• Keep mobility options open for your Amazons\n"
+                "• Use arrows strategically to limit opponent movement"
+            )
+            amazon_rules.setWordWrap(True)
+            amazon_rules.setAlignment(Qt.AlignmentFlag.AlignLeft)
+            amazon_layout.addWidget(amazon_rules)
+            tab_widget.addTab(amazon_tab, "Amazon")
 
-            QMessageBox.information(self, f"{game_type} Rules", rules_text)
-        else:
-            QMessageBox.information(self, "Game Rules",
-                                  "Please start a game first to see its rules.")
+            # Gomoku Rules
+            gomoku_tab = QDialog()
+            gomoku_layout = QVBoxLayout(gomoku_tab)
+            gomoku_rules = QLabel(
+                "Gomoku (Five in a Row) Rules:\n\n"
+                "• Gomoku is played on a 15x15 or 19x19 board\n"
+                "• Players alternate placing black and white stones\n"
+                "• Black always plays first\n"
+                "• The goal is to form an unbroken line of 5 stones\n"
+                "• Lines can be horizontal, vertical, or diagonal\n"
+                "• The first player to form 5 in a row wins\n"
+                "• If the board fills up with no winner, the game is a draw\n\n"
+                "Strategy Tips:\n"
+                "• Control the center of the board\n"
+                "• Look for multiple threats simultaneously\n"
+                "• Block opponent's potential winning lines\n"
+                "• Create 'open-ended' sequences that can grow in both directions"
+            )
+            gomoku_rules.setWordWrap(True)
+            gomoku_rules.setAlignment(Qt.AlignmentFlag.AlignLeft)
+            gomoku_layout.addWidget(gomoku_rules)
+            tab_widget.addTab(gomoku_tab, "Gomoku")
+
+            layout.addWidget(tab_widget)
+
+            # Add close button
+            close_button = QPushButton("Close")
+            close_button.clicked.connect(dialog.accept)
+            layout.addWidget(close_button)
+
+            # Show dialog
+            dialog.exec()
+
+        except Exception as e:
+            print(f"Error showing rules dialog: {e}")
+            import traceback
+            traceback.print_exc()
 
     def closeEvent(self, event):
         """Handle application close event."""
+        # Stop batch games if running
+        self.stop_batch_games()
         self.music_manager.stop_music()
         super().closeEvent(event)

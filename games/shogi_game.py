@@ -69,10 +69,17 @@ class ShogiMove(Move):
     """Represents a move in Shogi."""
 
     def __init__(self, from_pos: Position, to_pos: Position,
-                 piece: Optional[ShogiPiece] = None,
+                 player: Player, piece: Optional[ShogiPiece] = None,
                  captured_piece: Optional[ShogiPiece] = None,
                  promote: bool = False, drop_piece: Optional[ShogiPiece] = None):
-        super().__init__(from_pos, to_pos)
+        if drop_piece:
+            super().__init__(player, ('drop', drop_piece.piece_type, to_pos))
+        else:
+            super().__init__(player, (from_pos, to_pos, promote))
+
+        self.from_pos = from_pos
+        self.to_pos = to_pos
+        self.player = player
         self.piece = piece
         self.captured_piece = captured_piece
         self.promote = promote
@@ -143,7 +150,7 @@ class ShogiGame(GameBase):
         self.board[7][1] = ShogiPiece(ShogiPiece.ROOK, Player.PLAYER1)
 
         for col in range(9):
-            self.board[7][col] = ShogiPiece(ShogiPiece.PAWN, Player.PLAYER1)
+            self.board[6][col] = ShogiPiece(ShogiPiece.PAWN, Player.PLAYER1)
 
     def _initialize_move_patterns(self) -> Dict[str, List[Tuple[int, int]]]:
         """Initialize movement patterns for each piece type."""
@@ -255,7 +262,7 @@ class ShogiGame(GameBase):
                     can_promote = self._can_promote_at(piece, new_row)
                     promote = can_promote and piece.can_promote()
 
-                    move = ShogiMove(from_pos, to_pos, piece, target_piece, promote)
+                    move = ShogiMove(from_pos, to_pos, self.current_player, piece, target_piece, promote)
                     moves.append(move)
 
                 # Sliding pieces (rook, bishop, etc.) stop when hitting a piece
@@ -294,6 +301,7 @@ class ShogiGame(GameBase):
                         drop_move = ShogiMove(
                             Position(-1, -1),  # No from position for drops
                             to_pos,
+                            self.current_player,
                             drop_piece=piece
                         )
                         moves.append(drop_move)
@@ -509,3 +517,136 @@ class ShogiGame(GameBase):
         self.current_player = Player.PLAYER2 if self.current_player == Player.PLAYER1 else Player.PLAYER1
 
         return True
+
+    def is_valid_move(self, move: Move) -> bool:
+        """Check if a move is valid."""
+        if not isinstance(move, ShogiMove):
+            return False
+
+        valid_moves = self.get_valid_moves(self.current_player)
+        return any(m.from_pos == move.from_pos and m.to_pos == move.to_pos
+                  and m.drop_piece == move.drop_piece and m.promote == move.promote
+                  for m in valid_moves)
+
+    def evaluate_position(self, player: Player) -> float:
+        """Evaluate the current position for the given player. Used by AI."""
+        score = 0.0
+
+        # Piece values
+        piece_values = {
+            ShogiPiece.PAWN: 1.0,
+            ShogiPiece.LANCE: 3.0,
+            ShogiPiece.KNIGHT: 3.0,
+            ShogiPiece.SILVER: 5.0,
+            ShogiPiece.GOLD: 6.0,
+            ShogiPiece.BISHOP: 8.0,
+            ShogiPiece.ROOK: 10.0,
+            ShogiPiece.DRAGON: 12.0,
+            ShogiPiece.HORSE: 10.0,
+            ShogiPiece.PROMOTED_SILVER: 6.0,
+            ShogiPiece.PROMOTED_KNIGHT: 6.0,
+            ShogiPiece.PROMOTED_LANCE: 6.0,
+            ShogiPiece.TOKIN: 7.0,
+            ShogiPiece.KING: 1000.0
+        }
+
+        for row in range(9):
+            for col in range(9):
+                piece = self.board[row][col]
+                if piece:
+                    value = piece_values.get(piece.piece_type, 0)
+                    if piece.promoted:
+                        value += 1.0  # Bonus for promotion
+
+                    if piece.player == player:
+                        score += value
+                    else:
+                        score -= value
+
+        # Consider captured pieces
+        for captured_player in [Player.PLAYER1, Player.PLAYER2]:
+            for piece in self.captured_pieces[captured_player]:
+                value = piece_values.get(piece.piece_type, 0)
+                if captured_player == player:
+                    score += value * 0.5  # Captured pieces worth less
+                else:
+                    score -= value * 0.5
+
+        return score
+
+    def copy(self) -> 'ShogiGame':
+        """Create a deep copy of the game."""
+        new_game = ShogiGame()
+        new_game.current_player = self.current_player
+        new_game.game_state = self.game_state
+
+        # Deep copy board
+        new_game.board = []
+        for row in range(9):
+            new_row = []
+            for col in range(9):
+                piece = self.board[row][col]
+                if piece:
+                    new_piece = ShogiPiece(piece.piece_type, piece.player)
+                    new_piece.promoted = piece.promoted
+                    new_row.append(new_piece)
+                else:
+                    new_row.append(None)
+            new_game.board.append(new_row)
+
+        # Deep copy captured pieces
+        new_game.captured_pieces = {
+            Player.PLAYER1: [ShogiPiece(p.piece_type, p.player) for p in self.captured_pieces[Player.PLAYER1]],
+            Player.PLAYER2: [ShogiPiece(p.piece_type, p.player) for p in self.captured_pieces[Player.PLAYER2]]
+        }
+
+        # Deep copy move history
+        new_game.move_history = []
+        for move in self.move_history:
+            new_move = ShogiMove(
+                move.from_pos, move.to_pos, move.player,
+                move.piece, move.captured_piece, move.promote, move.drop_piece
+            )
+            new_game.move_history.append(new_move)
+
+        return new_game
+
+    def _initialize_board(self) -> List[List[Optional[ShogiPiece]]]:
+        """Initialize the game board. Returns game-specific board representation."""
+        board = [[None for _ in range(9)] for _ in range(9)]
+
+        # Player 2 pieces (top)
+        board[0][4] = ShogiPiece(ShogiPiece.KING, Player.PLAYER2)
+        board[0][3] = ShogiPiece(ShogiPiece.GOLD, Player.PLAYER2)
+        board[0][5] = ShogiPiece(ShogiPiece.GOLD, Player.PLAYER2)
+        board[0][2] = ShogiPiece(ShogiPiece.SILVER, Player.PLAYER2)
+        board[0][6] = ShogiPiece(ShogiPiece.SILVER, Player.PLAYER2)
+        board[0][1] = ShogiPiece(ShogiPiece.KNIGHT, Player.PLAYER2)
+        board[0][7] = ShogiPiece(ShogiPiece.KNIGHT, Player.PLAYER2)
+        board[0][0] = ShogiPiece(ShogiPiece.LANCE, Player.PLAYER2)
+        board[0][8] = ShogiPiece(ShogiPiece.LANCE, Player.PLAYER2)
+        board[1][1] = ShogiPiece(ShogiPiece.BISHOP, Player.PLAYER2)
+        board[1][7] = ShogiPiece(ShogiPiece.ROOK, Player.PLAYER2)
+
+        # Player 2 pawns
+        for col in range(9):
+            board[2][col] = ShogiPiece(ShogiPiece.PAWN, Player.PLAYER2)
+
+        # Player 1 pieces (bottom)
+        board[8][4] = ShogiPiece(ShogiPiece.KING, Player.PLAYER1)
+        board[8][3] = ShogiPiece(ShogiPiece.GOLD, Player.PLAYER1)
+        board[8][5] = ShogiPiece(ShogiPiece.GOLD, Player.PLAYER1)
+        board[8][2] = ShogiPiece(ShogiPiece.SILVER, Player.PLAYER1)
+        board[8][6] = ShogiPiece(ShogiPiece.SILVER, Player.PLAYER1)
+        board[8][1] = ShogiPiece(ShogiPiece.KNIGHT, Player.PLAYER1)
+        board[8][7] = ShogiPiece(ShogiPiece.KNIGHT, Player.PLAYER1)
+        board[8][0] = ShogiPiece(ShogiPiece.LANCE, Player.PLAYER1)
+        board[8][8] = ShogiPiece(ShogiPiece.LANCE, Player.PLAYER1)
+        board[7][7] = ShogiPiece(ShogiPiece.BISHOP, Player.PLAYER1)
+        board[7][1] = ShogiPiece(ShogiPiece.ROOK, Player.PLAYER1)
+
+        # Player 1 pawns
+        for col in range(9):
+            board[6][col] = ShogiPiece(ShogiPiece.PAWN, Player.PLAYER1)
+
+        return board

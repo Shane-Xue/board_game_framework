@@ -34,6 +34,16 @@ except ImportError as e:
     print("Running with fallback functionality...")
     IMPORTS_AVAILABLE = False
 
+# Import backup system
+try:
+    sys.path.insert(0, str(PROJECT_ROOT.parent))  # Add parent directory to path
+    from model_weights_backup import create_training_backup, ModelWeightsBackup
+    BACKUP_AVAILABLE = True
+except ImportError as e:
+    print(f"Backup system import error: {e}")
+    print("Continuing without automatic backups...")
+    BACKUP_AVAILABLE = False
+
 
 @dataclass
 class TrainingExample:
@@ -111,10 +121,11 @@ class MCTSNode:
 class GPUSelfPlayTrainer:
     """GPU-accelerated self-play trainer with AlphaZero-style learning."""
 
-    def __init__(self, game_class, model_dir: str = "models"):
+    def __init__(self, game_class, model_dir: str = "models", enable_backup: bool = True):
         self.game_class = game_class
         self.model_dir = Path(model_dir)
         self.model_dir.mkdir(exist_ok=True)
+        self.enable_backup = enable_backup and BACKUP_AVAILABLE
 
         # Training parameters
         self.device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
@@ -180,6 +191,19 @@ class GPUSelfPlayTrainer:
         if torch.cuda.is_available():
             print(f"[GPU Trainer] GPU Device: {torch.cuda.get_device_name(0)}")
             print(f"[GPU Trainer] GPU Memory: {torch.cuda.get_device_properties(0).total_memory / 1e9:.1f} GB")
+
+        # Create backup before training starts
+        if self.enable_backup:
+            print("[GPU Trainer] Creating backup of model weights before training...")
+            backup_path = create_training_backup(
+                models_dir=str(self.model_dir),
+                backup_dir="model_backups",
+                cleanup=True
+            )
+            if backup_path:
+                print(f"[GPU Trainer] Backup created: {backup_path}")
+            else:
+                print("[GPU Trainer] Backup failed, continuing without backup")
 
         start_time = time.time()
         self.stop_event.clear()
@@ -575,7 +599,19 @@ class GPUSelfPlayTrainer:
 
                 # Calculate losses
                 policy_loss = F.cross_entropy(policy_logits, target_policies)
-                value_loss = F.mse_loss(predicted_values.squeeze(), target_values)
+
+                # Ensure tensors have compatible shapes to avoid broadcasting
+                predicted_values_reshaped = predicted_values.squeeze()
+                target_values_reshaped = target_values
+
+                # Handle different tensor shapes
+                if predicted_values_reshaped.dim() > 1 and target_values_reshaped.dim() > 1:
+                    if predicted_values_reshaped.shape[-1] != target_values_reshaped.shape[-1]:
+                        # Take last dimension if they don't match
+                        predicted_values_reshaped = predicted_values_reshaped[..., -1]
+                        target_values_reshaped = target_values_reshaped[..., -1]
+
+                value_loss = F.mse_loss(predicted_values_reshaped, target_values_reshaped)
                 total_loss_batch = self.policy_weight * policy_loss + self.value_weight * value_loss
 
                 # Backward pass

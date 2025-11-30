@@ -32,6 +32,7 @@ class ChuShogiPiece:
     HORSE = 'H'  # Horse - knight with enhanced movement
     CANNON = 'CN' # Cannon - jumps over pieces
     CAPTAIN = 'CP' # Captain - gold-like with enhanced moves
+    GENERAL = 'GE' # General - gold-like piece
 
     # Promoted pieces (Chu Shogi has many promotions)
     DRAGON = '+R'     # Promoted rook
@@ -665,3 +666,156 @@ class ChuShogiGame(GameBase):
         self.current_player = Player.PLAYER2 if self.current_player == Player.PLAYER1 else Player.PLAYER1
 
         return True
+
+    def is_valid_move(self, move: Move) -> bool:
+        """Check if a move is valid."""
+        if not isinstance(move, ChuShogiMove):
+            return False
+
+        valid_moves = self.get_valid_moves(self.current_player)
+        return any(m.from_pos == move.from_pos and m.to_pos == move.to_pos
+                  and m.drop_piece == move.drop_piece and m.promote == move.promote
+                  for m in valid_moves)
+
+    def evaluate_position(self, player: Player) -> float:
+        """Evaluate the current position for the given player. Used by AI."""
+        score = 0.0
+
+        # Piece values for Chu Shogi (simplified)
+        piece_values = {
+            ChuShogiPiece.PAWN: 1.0,
+            ChuShogiPiece.LANCE: 3.0,
+            ChuShogiPiece.KNIGHT: 3.0,
+            ChuShogiPiece.SILVER: 5.0,
+            ChuShogiPiece.GOLD: 6.0,
+            ChuShogiPiece.BISHOP: 8.0,
+            ChuShogiPiece.ROOK: 10.0,
+            ChuShogiPiece.KING: 1000.0,
+            ChuShogiPiece.GENERAL: 7.0,
+            ChuShogiPiece.ELEPHANT: 4.0,
+            ChuShogiPiece.CHARIOT: 9.0,
+            ChuShogiPiece.HORSE: 11.0,
+            ChuShogiPiece.DRAGON: 13.0,
+            ChuShogiPiece.HORSE_BISHOP: 11.0,
+            ChuShogiPiece.PROMOTED_SILVER: 7.0,
+            ChuShogiPiece.PROMOTED_KNIGHT: 7.0,
+            ChuShogiPiece.PROMOTED_LANCE: 7.0,
+            ChuShogiPiece.TOKIN: 8.0
+        }
+
+        for row in range(9):
+            for col in range(9):
+                piece = self.board[row][col]
+                if piece:
+                    value = piece_values.get(piece.piece_type, 0)
+                    if piece.promoted:
+                        value += 2.0  # Bonus for promotion in Chu Shogi
+
+                    if piece.player == player:
+                        score += value
+                    else:
+                        score -= value
+
+        # Consider captured pieces (very important in Chu Shogi)
+        for captured_player in [Player.PLAYER1, Player.PLAYER2]:
+            for piece in self.captured_pieces[captured_player]:
+                value = piece_values.get(piece.piece_type, 0)
+                if captured_player == player:
+                    score += value * 0.7  # Captured pieces worth significant value
+                else:
+                    score -= value * 0.7
+
+        return score
+
+    def copy(self) -> 'ChuShogiGame':
+        """Create a deep copy of the game."""
+        new_game = ChuShogiGame()
+        new_game.current_player = self.current_player
+        new_game.game_state = self.game_state
+
+        # Deep copy board
+        new_game.board = []
+        for row in range(9):
+            new_row = []
+            for col in range(9):
+                piece = self.board[row][col]
+                if piece:
+                    new_piece = ChuShogiPiece(piece.piece_type, piece.player)
+                    new_piece.promoted = piece.promoted
+                    new_row.append(new_piece)
+                else:
+                    new_row.append(None)
+            new_game.board.append(new_row)
+
+        # Deep copy captured pieces
+        new_game.captured_pieces = {
+            Player.PLAYER1: [ChuShogiPiece(p.piece_type, p.player) for p in self.captured_pieces[Player.PLAYER1]],
+            Player.PLAYER2: [ChuShogiPiece(p.piece_type, p.player) for p in self.captured_pieces[Player.PLAYER2]]
+        }
+
+        # Deep copy move history
+        new_game.move_history = []
+        for move in self.move_history:
+            new_move = ChuShogiMove(
+                move.from_pos, move.to_pos, move.player,
+                move.promote, move.captured_piece, move.drop_piece
+            )
+            new_game.move_history.append(new_move)
+
+        return new_game
+
+    def _initialize_board(self) -> List[List[Optional[ChuShogiPiece]]]:
+        """Initialize the game board. Returns game-specific board representation."""
+        board = [[None for _ in range(9)] for _ in range(9)]
+
+        # Player 2 pieces (top) - Simplified Chu Shogi setup
+        board[0][4] = ChuShogiPiece(ChuShogiPiece.KING, Player.PLAYER2)
+        board[0][3] = ChuShogiPiece(ChuShogiPiece.GENERAL, Player.PLAYER2)
+        board[0][5] = ChuShogiPiece(ChuShogiPiece.GENERAL, Player.PLAYER2)
+        board[0][2] = ChuShogiPiece(ChuShogiPiece.SILVER, Player.PLAYER2)
+        board[0][6] = ChuShogiPiece(ChuShogiPiece.SILVER, Player.PLAYER2)
+        board[0][1] = ChuShogiPiece(ChuShogiPiece.KNIGHT, Player.PLAYER2)
+        board[0][7] = ChuShogiPiece(ChuShogiPiece.KNIGHT, Player.PLAYER2)
+        board[0][0] = ChuShogiPiece(ChuShogiPiece.LANCE, Player.PLAYER2)
+        board[0][8] = ChuShogiPiece(ChuShogiPiece.LANCE, Player.PLAYER2)
+        board[1][1] = ChuShogiPiece(ChuShogiPiece.BISHOP, Player.PLAYER2)
+        board[1][7] = ChuShogiPiece(ChuShogiPiece.ROOK, Player.PLAYER2)
+        board[1][3] = ChuShogiPiece(ChuShogiPiece.GOLD, Player.PLAYER2)
+        board[1][5] = ChuShogiPiece(ChuShogiPiece.GOLD, Player.PLAYER2)
+
+        # Player 2 chariots and elephants
+        board[1][0] = ChuShogiPiece(ChuShogiPiece.CHARIOT, Player.PLAYER2)
+        board[1][8] = ChuShogiPiece(ChuShogiPiece.CHARIOT, Player.PLAYER2)
+        board[1][2] = ChuShogiPiece(ChuShogiPiece.ELEPHANT, Player.PLAYER2)
+        board[1][6] = ChuShogiPiece(ChuShogiPiece.ELEPHANT, Player.PLAYER2)
+
+        # Player 2 pawns
+        for col in range(9):
+            board[2][col] = ChuShogiPiece(ChuShogiPiece.PAWN, Player.PLAYER2)
+
+        # Player 1 pieces (bottom) - Simplified Chu Shogi setup
+        board[8][4] = ChuShogiPiece(ChuShogiPiece.KING, Player.PLAYER1)
+        board[8][3] = ChuShogiPiece(ChuShogiPiece.GENERAL, Player.PLAYER1)
+        board[8][5] = ChuShogiPiece(ChuShogiPiece.GENERAL, Player.PLAYER1)
+        board[8][2] = ChuShogiPiece(ChuShogiPiece.SILVER, Player.PLAYER1)
+        board[8][6] = ChuShogiPiece(ChuShogiPiece.SILVER, Player.PLAYER1)
+        board[8][1] = ChuShogiPiece(ChuShogiPiece.KNIGHT, Player.PLAYER1)
+        board[8][7] = ChuShogiPiece(ChuShogiPiece.KNIGHT, Player.PLAYER1)
+        board[8][0] = ChuShogiPiece(ChuShogiPiece.LANCE, Player.PLAYER1)
+        board[8][8] = ChuShogiPiece(ChuShogiPiece.LANCE, Player.PLAYER1)
+        board[7][7] = ChuShogiPiece(ChuShogiPiece.BISHOP, Player.PLAYER1)
+        board[7][1] = ChuShogiPiece(ChuShogiPiece.ROOK, Player.PLAYER1)
+        board[7][3] = ChuShogiPiece(ChuShogiPiece.GOLD, Player.PLAYER1)
+        board[7][5] = ChuShogiPiece(ChuShogiPiece.GOLD, Player.PLAYER1)
+
+        # Player 1 chariots and elephants
+        board[7][0] = ChuShogiPiece(ChuShogiPiece.CHARIOT, Player.PLAYER1)
+        board[7][8] = ChuShogiPiece(ChuShogiPiece.CHARIOT, Player.PLAYER1)
+        board[7][2] = ChuShogiPiece(ChuShogiPiece.ELEPHANT, Player.PLAYER1)
+        board[7][6] = ChuShogiPiece(ChuShogiPiece.ELEPHANT, Player.PLAYER1)
+
+        # Player 1 pawns
+        for col in range(9):
+            board[6][col] = ChuShogiPiece(ChuShogiPiece.PAWN, Player.PLAYER1)
+
+        return board

@@ -170,8 +170,6 @@ class ChineseChessMove(Move):
 
     def __init__(self, player: Player, from_pos: Position, to_pos: Position):
         super().__init__(player, (from_pos, to_pos))
-        self.from_pos = from_pos
-        self.to_pos = to_pos
 
     def __repr__(self) -> str:
         return f"ChineseChessMove({self.player}, {self.from_pos}→{self.to_pos})"
@@ -203,6 +201,7 @@ class ChineseChessGame(GameBase):
     def __init__(self, board_size: Tuple[int, int] = (10, 9)):
         super().__init__(board_size)
         self._initialize_chinese_chess_board()
+        self.game_state = GameState.ONGOING
 
     def _initialize_board(self) -> np.ndarray:
         """Initialize the Chinese Chess board."""
@@ -259,7 +258,8 @@ class ChineseChessGame(GameBase):
         for row in range(self.board_size[0]):
             for col in range(self.board_size[1]):
                 piece = self._board[row, col]
-                if piece != ChineseChessPiece.EMPTY and ChineseChessPiece.get_piece_owner(piece) == player:
+                owner = ChineseChessPiece.get_piece_owner(piece)
+                if piece != ChineseChessPiece.EMPTY and ((owner == 1 and player == Player.PLAYER1) or (owner == 2 and player == Player.PLAYER2)):
                     pos = Position(row, col)
                     piece_moves = self._get_piece_moves(pos, piece)
                     moves.extend(piece_moves)
@@ -270,21 +270,23 @@ class ChineseChessGame(GameBase):
         """Get all valid moves for a specific piece."""
         moves = []
         owner = ChineseChessPiece.get_piece_owner(piece)
-        if owner != self.current_player:
+        if (owner == 1 and self.current_player != Player.PLAYER1) or (owner == 2 and self.current_player != Player.PLAYER2):
             return moves
 
+        # Convert owner integer to Player enum
+        player_enum = Player.PLAYER1 if owner == 1 else Player.PLAYER2
         row, col = pos.row, pos.col
 
         # Define movement patterns for each piece type
         if ChineseChessPiece.is_general(piece):  # General/King
             # General moves one point in any direction within palace
             palace_moves = self._get_palace_moves(pos, owner)
-            moves.extend([ChineseChessMove(owner, pos, move_pos) for move_pos in palace_moves])
+            moves.extend([ChineseChessMove(player_enum, pos, move_pos) for move_pos in palace_moves])
 
         elif ChineseChessPiece.is_advisor(piece):  # Advisor
             # Advisor moves one point diagonally within palace
             palace_moves = self._get_palace_moves(pos, owner)
-            moves.extend([ChineseChessMove(owner, pos, move_pos) for move_pos in palace_moves])
+            moves.extend([ChineseChessMove(player_enum, pos, move_pos) for move_pos in palace_moves])
 
         elif ChineseChessPiece.is_elephant(piece):  # Elephant
             # Elephant moves exactly 2 points diagonally, cannot cross river
@@ -294,7 +296,7 @@ class ChineseChessGame(GameBase):
                 if self._is_valid_position(new_row, new_col) and self._can_elephant_cross_river(pos, new_row):
                     target = self._board[new_row, new_col]
                     if target == ChineseChessPiece.EMPTY or ChineseChessPiece.get_piece_owner(target) != owner:
-                        moves.append(ChineseChessMove(owner, pos, Position(new_row, new_col)))
+                        moves.append(ChineseChessMove(player_enum, pos, Position(new_row, new_col)))
 
         elif ChineseChessPiece.is_horse(piece):  # Horse
             # Horse moves in an L-shape: 2 straight then 1 diagonal
@@ -317,11 +319,11 @@ class ChineseChessGame(GameBase):
                 if self._is_valid_position(new_row, new_col):
                     target = self._board[new_row, new_col]
                     if target == ChineseChessPiece.EMPTY or ChineseChessPiece.get_piece_owner(target) != owner:
-                        moves.append(ChineseChessMove(owner, pos, Position(new_row, new_col)))
+                        moves.append(ChineseChessMove(player_enum, pos, Position(new_row, new_col)))
 
         elif ChineseChessPiece.is_chariot(piece):  # Chariot/Rook
             # Chariot moves horizontally or vertically until blocked
-            moves.extend(self._get_sliding_moves(pos, [(-1, 0), (1, 0), (0, -1), (0, 1)], owner))
+            moves.extend(self._get_sliding_moves(pos, [(-1, 0), (1, 0), (0, -1), (0, 1)], owner, player_enum))
 
         elif ChineseChessPiece.is_cannon(piece):  # Cannon
             # Cannon moves like chariot but can jump over exactly one piece to capture
@@ -338,14 +340,14 @@ class ChineseChessGame(GameBase):
                     target = self._board[new_row, new_col]
                     if target == ChineseChessPiece.EMPTY:
                         if not found_piece:
-                            moves.append(ChineseChessMove(owner, pos, Position(new_row, new_col)))
+                            moves.append(ChineseChessMove(player_enum, pos, Position(new_row, new_col)))
                     elif not found_piece:
                         # First piece encountered - cannon can jump over it
                         found_piece = True
                     elif found_piece:
                         # Can capture by jumping over
                         if ChineseChessPiece.get_piece_owner(target) != owner:
-                            moves.append(ChineseChessMove(owner, pos, Position(new_row, new_col)))
+                            moves.append(ChineseChessMove(player_enum, pos, Position(new_row, new_col)))
                         break
 
         elif ChineseChessPiece.is_soldier(piece):  # Soldier/Pawn
@@ -356,7 +358,7 @@ class ChineseChessGame(GameBase):
                 if self._is_valid_position(new_row, new_col):
                     target = self._board[new_row, new_col]
                     if target == ChineseChessPiece.EMPTY or ChineseChessPiece.get_piece_owner(target) != owner:
-                        moves.append(ChineseChessMove(owner, pos, Position(new_row, new_col)))
+                        moves.append(ChineseChessMove(player_enum, pos, Position(new_row, new_col)))
 
                 # After crossing river (row <= 4), can move sideways
                 if row <= 4:
@@ -365,14 +367,14 @@ class ChineseChessGame(GameBase):
                         if self._is_valid_position(new_row, new_col):
                             target = self._board[new_row, new_col]
                             if target == ChineseChessPiece.EMPTY or ChineseChessPiece.get_piece_owner(target) != owner:
-                                moves.append(ChineseChessMove(owner, pos, Position(new_row, new_col)))
+                                moves.append(ChineseChessMove(player_enum, pos, Position(new_row, new_col)))
             else:  # Black - moves downward (increasing row)
                 # Forward move
                 new_row, new_col = row + 1, col
                 if self._is_valid_position(new_row, new_col):
                     target = self._board[new_row, new_col]
                     if target == ChineseChessPiece.EMPTY or ChineseChessPiece.get_piece_owner(target) != owner:
-                        moves.append(ChineseChessMove(owner, pos, Position(new_row, new_col)))
+                        moves.append(ChineseChessMove(player_enum, pos, Position(new_row, new_col)))
 
                 # After crossing river (row >= 5), can move sideways
                 if row >= 5:
@@ -381,7 +383,7 @@ class ChineseChessGame(GameBase):
                         if self._is_valid_position(new_row, new_col):
                             target = self._board[new_row, new_col]
                             if target == ChineseChessPiece.EMPTY or ChineseChessPiece.get_piece_owner(target) != owner:
-                                moves.append(ChineseChessMove(owner, pos, Position(new_row, new_col)))
+                                moves.append(ChineseChessMove(player_enum, pos, Position(new_row, new_col)))
 
         return moves
 
@@ -421,7 +423,7 @@ class ChineseChessGame(GameBase):
             # Black elephants start above river, cannot cross downward
             return from_pos.row <= river_boundary and to_row > river_boundary
 
-    def _get_sliding_moves(self, pos: Position, directions: List[Tuple[int, int]], owner: int) -> List[ChineseChessMove]:
+    def _get_sliding_moves(self, pos: Position, directions: List[Tuple[int, int]], owner: int, player_enum: Player) -> List[ChineseChessMove]:
         """Get sliding moves for pieces like chariot."""
         moves = []
         row, col = pos.row, pos.col
@@ -434,9 +436,9 @@ class ChineseChessGame(GameBase):
 
                 target = self._board[new_row, new_col]
                 if target == ChineseChessPiece.EMPTY:
-                    moves.append(ChineseChessMove(owner, pos, Position(new_row, new_col)))
+                    moves.append(ChineseChessMove(player_enum, pos, Position(new_row, new_col)))
                 elif ChineseChessPiece.get_piece_owner(target) != owner:
-                    moves.append(ChineseChessMove(owner, pos, Position(new_row, new_col)))
+                    moves.append(ChineseChessMove(player_enum, pos, Position(new_row, new_col)))
                     break
                 else:
                     break

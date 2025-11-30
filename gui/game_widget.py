@@ -211,16 +211,7 @@ class GameWidget(QWidget):
         """Handle game state change."""
         self.update_display()
 
-        if state.value != "ongoing":
-            # Game over
-            if state.value == "player1_win":
-                message = "Player 1 wins!"
-            elif state.value == "player2_win":
-                message = "Player 2 wins!"
-            else:
-                message = "Game is a draw!"
-
-            self.show_message("Game Over", message)
+        # Game over message is handled by main window to avoid duplicate popups
 
     def trigger_ai_move(self, player):
         """Trigger an AI move for the specified player."""

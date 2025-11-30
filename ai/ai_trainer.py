@@ -15,6 +15,18 @@ from core.game_engine import GameEngine
 from core.ai_interface import AIInterface
 from .minimax_ai import MinimaxAI
 
+# Import backup system
+import sys
+from pathlib import Path
+PROJECT_ROOT = Path(__file__).parent.parent
+try:
+    sys.path.insert(0, str(PROJECT_ROOT.parent))  # Add parent directory to path
+    from model_weights_backup import create_training_backup, ModelWeightsBackup
+    BACKUP_AVAILABLE = True
+except ImportError as e:
+    print(f"Backup system import error: {e}")
+    BACKUP_AVAILABLE = False
+
 
 class TrainingGame:
     """Represents a single training game."""
@@ -65,10 +77,12 @@ class TrainingGame:
 class AITrainer:
     """AI trainer using self-play and reinforcement learning."""
 
-    def __init__(self, game_class, output_dir: str = "training_data"):
+    def __init__(self, game_class, output_dir: str = "training_data", models_dir: str = "models", enable_backup: bool = True):
         self.game_class = game_class
         self.output_dir = Path(output_dir)
         self.output_dir.mkdir(exist_ok=True)
+        self.models_dir = Path(models_dir)
+        self.enable_backup = enable_backup and BACKUP_AVAILABLE
 
         self.training_games: List[TrainingGame] = []
         self.stats = {
@@ -95,6 +109,19 @@ class AITrainer:
         """Train AI through self-play games."""
         print(f"Starting self-play training with {num_games} games...")
         start_time = time.time()
+
+        # Create backup before training starts
+        if self.enable_backup:
+            print("[AI Trainer] Creating backup of model weights before training...")
+            backup_path = create_training_backup(
+                models_dir=str(self.models_dir),
+                backup_dir="model_backups",
+                cleanup=True
+            )
+            if backup_path:
+                print(f"[AI Trainer] Backup created: {backup_path}")
+            else:
+                print("[AI Trainer] Backup failed, continuing without backup")
 
         self.stats['games_played'] = 0
         self.stop_event.clear()

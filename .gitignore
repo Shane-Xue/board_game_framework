@@ -27,6 +27,7 @@ Thumbs.db
 
 # Training data and models (can be large, but keep source code)
 models/
+model_backups/
 training_data/
 *.pkl
 *.pt
@@ -45,3 +46,7 @@ training_data/
 !requirements.txt
 !README*.md
 !assets/
+
+# Local Profiles
+player_profiles/
+batch_results/
